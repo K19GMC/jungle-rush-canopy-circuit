@@ -1,0 +1,6 @@
+# Local test captures (Playwright output)
+shots/
+*.log
+.DS_Store
+node_modules/
+.vercel/
