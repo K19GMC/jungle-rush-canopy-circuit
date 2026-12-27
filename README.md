@@ -143,7 +143,7 @@ The realism pass is implemented incrementally in four layers, all inside three.j
 
 **Quality tiers.** `detectQuality()` picks `low` on coarse-pointer / small / low-memory devices (no MSAA, single bloom iteration, 1024 px shadows, no planar water reflection, DPR capped at 1.5) and `high` on desktops (4× MSAA, two bloom iterations, planar water reflection, DPR capped at 2). Force a tier with `?quality=high`, `?quality=low` or `?quality=off` (turns the post stack off and falls back to direct rendering). If half-float colour buffers are unavailable, post-processing disables itself automatically.
 
-- The world merges into a handful of vertex-coloured meshes, so a frame is a few hundred draw calls; the roaming map adds 760 trees, 500 bushes, 150 rocks and 28 palms (958 collision shapes in total) around the scenic road.
+- The world merges into a handful of vertex-coloured meshes, so a scene pass on the low tier measured **67 draw calls and ~462 k triangles** (including the shadow pass) at the start line; the roaming map adds 760 trees, 500 bushes, 150 rocks and 28 palms (958 collision shapes in total) around the scenic road.
 - The directional shadow map is refreshed on alternate frames (and on resize), which keeps the software-rendered test environment usable and real GPUs comfortably at refresh rate.
 - The driving simulation runs on fixed 1/60 s sub-steps and the main loop clamps long frame gaps to 0.1 s, so handling is identical at 30, 60 or 144 Hz.
 
