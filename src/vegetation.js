@@ -8,13 +8,14 @@ export function buildVegetation(scene, B) {
   const rng = mulberry32(90210);
   const { X0, X1, Z0, Z1 } = WORLD;
   const near = {};
+  const colliders = [];
 
   function clearOfLandmarks(x, z, r) {
     if (x < X0 + 5 || x > X1 - 5 || z < Z0 + 5 || z > Z1 - 5) return false;
-    // Keep the canopy clear of the racing corridor and the bridge so the chase camera never clips a crown.
+    // Keep a generous open corridor beside the road so free-roam shortcuts stay fun and the camera stays clear.
     const nt = nearestTrack(x, z, near);
     const onBridge = nt.s > 570 && nt.s < 710;
-    if (nt.dist < (onBridge ? 32.5 : 27.5)) return false;
+    if (nt.dist < (onBridge ? 34.5 : 29.5)) return false;
     if (Math.hypot(x - 20, z + 68) < 31 + r * 0.4) return false;
     if (x > 4 && x < 96 && z > 144 && z < 186) return false;
     if (Math.abs(x + 104) < 27 && z < -148 && z > -196) return false;
@@ -23,7 +24,7 @@ export function buildVegetation(scene, B) {
 
   // ---------------------------------------------------------------- canopy trees
   const trees = [];
-  function treeOk(x, z, r, gap = 0.78) {
+  function treeOk(x, z, r, gap = 0.84) {
     if (waterEdge(x, z) < 3.0 + r * 0.25) return false;
     if (!clearOfLandmarks(x, z, r)) return false;
     for (const t of trees) {
@@ -32,11 +33,14 @@ export function buildVegetation(scene, B) {
     }
     return true;
   }
-  for (let tries = 0; tries < 14000 && trees.length < 690; tries++) {
+  for (let tries = 0; tries < 22000 && trees.length < 760; tries++) {
     const x = X0 + 8 + rng() * (X1 - X0 - 16);
     const z = Z0 + 8 + rng() * (Z1 - Z0 - 16);
     const r = 4.0 + rng() * 3.3;
-    if (treeOk(x, z, r)) trees.push({ x, z, r, h: 7.5 + r * 1.05 + rng() * 2.6, tone: rng(), tone2: rng(), spin: rng() * 6.28 });
+    if (treeOk(x, z, r)) {
+      trees.push({ x, z, r, h: 7.5 + r * 1.05 + rng() * 2.6, tone: rng(), tone2: rng(), spin: rng() * 6.28 });
+      colliders.push({ x, z, r: 0.92 + r * 0.085, kind: 'tree' });
+    }
   }
 
   const trunkGeo = new THREE.CylinderGeometry(0.34, 0.62, 1, 6);
@@ -78,7 +82,7 @@ export function buildVegetation(scene, B) {
 
   // ---------------------------------------------------------------- bushes
   const bushes = [];
-  for (let tries = 0; tries < 5000 && bushes.length < 430; tries++) {
+  for (let tries = 0; tries < 6500 && bushes.length < 500; tries++) {
     const x = X0 + 10 + rng() * (X1 - X0 - 20), z = Z0 + 10 + rng() * (Z1 - Z0 - 20);
     const r = 1.1 + rng() * 1.8;
     if (waterEdge(x, z) < 2.2) continue;
@@ -106,7 +110,7 @@ export function buildVegetation(scene, B) {
 
   // ---------------------------------------------------------------- boulders
   const rocks = [];
-  for (let tries = 0; tries < 4000 && rocks.length < 130; tries++) {
+  for (let tries = 0; tries < 5200 && rocks.length < 150; tries++) {
     const x = X0 + 10 + rng() * (X1 - X0 - 20), z = Z0 + 10 + rng() * (Z1 - Z0 - 20);
     const r = 0.9 + rng() * 1.6;
     const e = waterEdge(x, z);
@@ -118,6 +122,7 @@ export function buildVegetation(scene, B) {
     if (x > 4 && x < 96 && z > 144 && z < 186) continue;
     if (Math.abs(x + 104) < 26 && z < -148 && z > -196) continue;
     rocks.push({ x, z, r, tone: rng(), rot: rng() * 6.28, tilt: rng() * 0.6 });
+    colliders.push({ x, z, r: r * 0.72, kind: 'rock' });
   }
   const rockMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.0, flatShading: true });
   const rockMesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), rockMat, rocks.length);
@@ -136,7 +141,7 @@ export function buildVegetation(scene, B) {
 
   // ---------------------------------------------------------------- palms (merged into the static builder)
   let palms = 0;
-  for (let tries = 0; tries < 1500 && palms < 26; tries++) {
+  for (let tries = 0; tries < 2200 && palms < 36; tries++) {
     const x = X0 + 20 + rng() * (X1 - X0 - 40), z = Z0 + 20 + rng() * (Z1 - Z0 - 40);
     const e = waterEdge(x, z);
     const d = nearestTrack(x, z, near).dist;
@@ -148,8 +153,9 @@ export function buildVegetation(scene, B) {
     if (trees.some(t => Math.hypot(t.x - x, t.z - z) < t.r + 2.2)) continue;
     const h = 7.5 + rng() * 3.6;
     palmTree(B.std, x, heightAt(x, z) - 0.1, z, h, 0.14 + rng() * 0.12, 0.9 + rng() * 0.3, rng() * 6.28);
+    colliders.push({ x, z, r: 0.78, kind: 'palm' });
     palms++;
   }
 
-  return { treeCount: trees.length, bushCount: bushes.length, rockCount: rocks.length, palmCount: palms };
+  return { treeCount: trees.length, bushCount: bushes.length, rockCount: rocks.length, palmCount: palms, colliders };
 }

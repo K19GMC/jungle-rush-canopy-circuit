@@ -1,16 +1,23 @@
-// Camera rig: aerial title orbit, grid hero shot for the countdown and three chase cameras.
+// Camera rig for free roam: a slow aerial orbit behind the title panel and three chase cameras
+// that follow the single 4x4 from its free-roam position and heading (no track spline involved).
 import * as THREE from 'three';
-import { pose } from './track.js';
 import { clamp } from './geo.js';
+import { surfaceHeight } from './surface.js';
 
 export const CAMERA_MODES = [
-  { label: 'CHASE', back: 19, up: 7.8, ahead: 12, lookUp: 2.2, fov: 74 },
-  { label: 'WIDE', back: 27, up: 12.2, ahead: 14, lookUp: 1.9, fov: 70 },
-  { label: 'CLOSE', back: 13, up: 5.2, ahead: 12, lookUp: 2.8, fov: 78 },
+  { label: 'CHASE', back: 15.5, up: 6.2, ahead: 8.5, lookUp: 2.4, fov: 68 },
+  { label: 'WIDE', back: 23.5, up: 10.8, ahead: 11.5, lookUp: 2.0, fov: 64 },
+  { label: 'CLOSE', back: 11.0, up: 4.5, ahead: 8.0, lookUp: 2.6, fov: 72 },
 ];
 
-const _P1 = {}, _P2 = {};
-const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _t = new THREE.Vector3();
+const _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
+
+function angleDelta(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
 
 export class CameraRig {
   constructor(camera) {
@@ -23,12 +30,21 @@ export class CameraRig {
     this.tLook = new THREE.Vector3();
     this.tFov = 58;
     this.boost = 0;
+    this.yaw = 0;
     this.primed = false;
+    this.snapNext = true;
+    this._lastX = 0;
+    this._lastZ = 0;
   }
 
   get label() { return CAMERA_MODES[this.mode].label; }
   cycle() { this.mode = (this.mode + 1) % CAMERA_MODES.length; return this.label; }
-  onRaceStart() { this.boost = 0; }
+
+  // Called when a drive begins: forget the title orbit and cut straight to the chase view.
+  onStart() { this.boost = 0; this.snapNext = true; }
+
+  // Called after the car is recovered or reset: cut instead of sweeping across the map.
+  snap() { this.snapNext = true; }
 
   _apply() {
     const c = this.camera;
@@ -38,70 +54,74 @@ export class CameraRig {
     if (Math.abs(c.fov - this.fov) > 0.005) { c.fov = this.fov; c.updateProjectionMatrix(); }
   }
 
-  update(dt, time, race) {
-    const h = race.human();
-    let kPos = 7, kLook = 8.5, kFov = 4.5;
+  update(dt, time, drive) {
+    const car = drive.car;
+    let kPos = 8, kLook = 11, kFov = 4.5;
     // Narrow / portrait screens see a slim horizontal slice of the world, so pull the camera
-    // back and widen the lens to keep the kart and the pack readable.
+    // back and widen the lens to keep the 4x4 and the road ahead readable. The pull-back is
+    // capped at 2x so the chase camera stays in front of the start gate on phones.
     const aspect = this.camera.aspect || 1.6;
-    const narrow = clamp(1.15 / aspect, 1, 2.5);
+    const narrow = clamp(1.15 / aspect, 1, 2.0);
+    let cut = !this.primed;
 
-    if (race.state === 'idle') {
-      // ---------- title: slow aerial orbit of the whole circuit
+    if (drive.state === 'idle') {
+      // ---------- title: slow aerial orbit of the whole jungle map
       const a = time * 0.05 + 0.55;
       const R = 232 + Math.sin(time * 0.07) * 14;
       const H = (118 + Math.sin(time * 0.09 + 1.2) * 12) * (1 + 0.12 * (narrow - 1));
       const cx = -10, cz = 0;
       this.tPos.set(cx + Math.cos(a) * R, H, cz + Math.sin(a) * R);
-      // Look to the left of the circuit's centre so the track sits right of the title panel.
+      // Look to the left of the map centre so the landscape sits right of the title panel.
       _fwd.set(cx - this.tPos.x, 0, cz - this.tPos.z).normalize();
       _right.set(-_fwd.z, 0, _fwd.x);
       const frac = aspect > 1.15 ? 0.42 : 0.12;
       const shift = Math.tan(THREE.MathUtils.degToRad(25)) * Math.min(aspect, 2.0) * frac * R;
       this.tLook.set(cx, 8, cz).addScaledVector(_right, -shift);
       this.tFov = 50 + 8 * (narrow - 1);
-      if (!this.primed) {
-        this.pos.copy(this.tPos); this.look.copy(this.tLook); this.fov = this.tFov; this.primed = true;
+      if (cut) {
+        this.pos.copy(this.tPos); this.look.copy(this.tLook); this.fov = this.tFov; this.primed = true; cut = false;
       }
       kPos = kLook = kFov = 6;
-    } else if (race.state === 'countdown') {
-      // ---------- grid hero shot: sweeping behind the player, framing the start gate
-      const d = h.d;
-      const side = Math.sin(time * 0.75) * 2.6 + 3.0;
-      const back = 15 * (1 + 0.45 * (narrow - 1));
-      const high = 5.0 * (1 + 0.22 * (narrow - 1));
-      const ahead = 12 * (1 + 0.25 * (narrow - 1));
-      pose(d - back, h.lane * 0.5 + side, high, _P1);
-      this.tPos.set(_P1.x, _P1.y, _P1.z);
-      pose(d + ahead, h.lane * 0.3, 5.4, _P2);
-      this.tLook.set(_P2.x, _P2.y, _P2.z);
-      this.tFov = Math.min(98, 70 + 11 * (narrow - 1));
-      kPos = 2.6; kLook = 2.8; kFov = 3.0;
       this.boost = 0;
+      this.yaw = car.yaw;
     } else {
-      // ---------- chase / wide / close
+      // ---------- chase / wide / close from the 4x4's free heading
       const m = CAMERA_MODES[this.mode];
-      const d = h.d;
+      const jumped = this.snapNext || !this.primed || Math.hypot(car.x - this._lastX, car.z - this._lastZ) > 10;
+      this.snapNext = false;
+
+      // Follow the nose, with a gentle bias toward the direction of travel so slides read well.
+      const slip = car.speed > 4 ? clamp(-Math.atan2(car.lateral, car.speed), -0.7, 0.7) * 0.42 : 0;
+      const targetYaw = car.yaw + slip;
+      if (jumped) { this.yaw = targetYaw; cut = true; }
+      else this.yaw += angleDelta(targetYaw, this.yaw) * (1 - Math.exp(-4.6 * dt));
+
       const back = m.back * (1 + 0.42 * (narrow - 1));
       const high = m.up * (1 + 0.26 * (narrow - 1));
       const ahead = m.ahead * (1 + 0.2 * (narrow - 1));
       const lookUp = m.lookUp * (1 + 0.3 * (narrow - 1));
-      pose(d - back, h.lane * 0.55, high, _P1);
-      this.tPos.set(_P1.x, _P1.y, _P1.z);
-      pose(d + ahead, h.lane * 0.35, lookUp, _P2);
-      this.tLook.set(_P2.x, _P2.y, _P2.z);
 
-      const live = race.state === 'racing';
-      const boosting = live && h.boostTimer > 0.05;
+      const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+      const boosting = drive.state === 'driving' && car.boostTimer > 0.05;
       this.boost += ((boosting ? 1 : 0) - this.boost) * (1 - Math.exp(-6 * dt));
-      const speedTerm = live ? clamp((h.speed - 45) / 70, 0, 1) * 7 : 0;
-      this.tFov = Math.min(100, m.fov + 11 * (narrow - 1) + speedTerm + this.boost * 4);
-      kPos = 7.0; kLook = 9.0; kFov = 4.2;
+      const pull = 1 + 0.11 * this.boost + 0.05 * clamp((car.speedAbs - 30) / 26, 0, 1);
+      const camBack = back * pull;
+
+      const tx = car.x - fx * camBack, tz = car.z - fz * camBack;
+      // Keep the lens above the terrain on hills, banks and off-road excursions.
+      const ground = surfaceHeight(tx, tz) + 1.7;
+      this.tPos.set(tx, Math.max(car.y + high, ground), tz);
+      this.tLook.set(car.x + fx * ahead, car.y + lookUp, car.z + fz * ahead);
+
+      const speedTerm = clamp((car.speedAbs - 26) / 28, 0, 1) * 6;
+      this.tFov = Math.min(102, m.fov + 11 * (narrow - 1) + speedTerm + this.boost * 4.5);
+      kPos = 7.5; kLook = 10.5; kFov = 4.2;
     }
 
-    const aP = this.primed ? 1 - Math.exp(-kPos * dt) : 1;
-    const aL = this.primed ? 1 - Math.exp(-kLook * dt) : 1;
-    const aF = this.primed ? 1 - Math.exp(-kFov * dt) : 1;
+    this._lastX = car.x; this._lastZ = car.z;
+    const aP = cut ? 1 : 1 - Math.exp(-kPos * dt);
+    const aL = cut ? 1 : 1 - Math.exp(-kLook * dt);
+    const aF = cut ? 1 : 1 - Math.exp(-kFov * dt);
     this.pos.lerp(this.tPos, aP);
     this.look.lerp(this.tLook, aL);
     this.fov += (this.tFov - this.fov) * aF;

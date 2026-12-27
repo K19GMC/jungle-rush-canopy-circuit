@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>Jungle Rush: Canopy Circuit — Play in your browser</title>
-  <meta name="description" content="Jungle Rush: Canopy Circuit — a free 3D kart racer in your browser. 3 laps, 8 karts, 6 boost pads, 6 mud bogs and 32 golden idols around a temple, tiki lagoon and canopy bridge." />
+  <title>Jungle Rush: Open Road — free-roam 4x4 driving in your browser</title>
+  <meta name="description" content="Jungle Rush: Open Road — a free 3D free-roam driving game in your browser. Take one realistic expedition 4x4 around a golden-hour jungle: temple ruins, tiki lagoon, waterfall, canopy bridge and open forest. No laps, no rivals, no timers." />
   <meta name="theme-color" content="#06150F" />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="Jungle Rush: Canopy Circuit — play free in your browser" />
-  <meta property="og:description" content="A 3D kart racer in your browser: 3 laps, 8 karts, 6 boost pads, 6 mud bogs and 32 golden idols around a temple, tiki lagoon and canopy bridge. Keyboard, touch or gamepad." />
+  <meta property="og:title" content="Jungle Rush: Open Road — free-roam 4x4 driving in your browser" />
+  <meta property="og:description" content="One realistic 4x4, one open golden-hour jungle and nowhere you have to be. Drive for fun across the canopy bridge, around the temple ruins, lagoon and waterfall. Keyboard, touch or gamepad." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta property="og:image" content="https://jungle-rush-canopy-circuit-play-free-3d-kart-h6zjd9vrup.openbot.site/og.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Jungle Rush: Canopy Circuit title screen with the circuit seen from above" />
+  <meta property="og:image:alt" content="Jungle Rush: Open Road title screen with the open jungle map seen from above" />
   <meta name="twitter:image" content="https://jungle-rush-canopy-circuit-play-free-3d-kart-h6zjd9vrup.openbot.site/og.jpg" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2306150F'/%3E%3Crect x='10' y='10' width='44' height='44' rx='8' fill='none' stroke='%23C6F04A' stroke-width='5'/%3E%3Cpath d='M20 36l9-10 7 7 9-11' fill='none' stroke='%23FFD23F' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./src/style.css" />
@@ -26,20 +26,21 @@
     <div id="stage" aria-hidden="true"></div>
     <div id="shade" aria-hidden="true"></div>
 
-    <!-- ============================== RACE HUD ============================== -->
+    <!-- ============================== DRIVE HUD ============================== -->
     <div id="hud" class="hidden">
       <div class="hud-tl">
-        <div class="brand"><span class="brand-mark"></span><span>JUNGLE RUSH <em>· CANOPY CIRCUIT</em></span></div>
+        <div class="brand"><span class="brand-mark"></span><span>JUNGLE RUSH <em>· OPEN ROAD</em></span></div>
         <div class="hud-cards">
-          <div class="card pos-card">
-            <div class="card-k">POSITION</div>
-            <div class="pos-line"><span id="posValue">P5</span><span id="posTotal">/ 8</span></div>
+          <div class="card area-card">
+            <div class="card-k">NOW DRIVING</div>
+            <div class="area-line"><span id="areaName">Old Jungle Road</span></div>
+            <div class="area-sub"><span id="surfaceTag">PAVED ROAD</span></div>
           </div>
           <div class="card stat-card">
-            <div class="stat-row"><span class="stat-k">LAP</span><span id="lapValue" class="stat-v">1 / 3</span></div>
-            <div class="stat-row"><span class="stat-k">TIME</span><span id="timeValue" class="stat-v mono">0:00.0</span></div>
-            <div class="stat-row"><span class="stat-k">BEST LAP</span><span id="bestValue" class="stat-v mono">--:--.-</span></div>
-            <div class="stat-row"><span class="stat-k">IDOLS</span><span id="idolValue" class="stat-v gold">0</span></div>
+            <div class="stat-row"><span class="stat-k">DRIVE TIME</span><span id="timeValue" class="stat-v mono">0:00.0</span></div>
+            <div class="stat-row"><span class="stat-k">DISTANCE</span><span id="odoValue" class="stat-v mono">0 m</span></div>
+            <div class="stat-row"><span class="stat-k">TOP SPEED</span><span id="topValue" class="stat-v mono">0 km/h</span></div>
+            <div class="stat-row"><span class="stat-k">PLACES</span><span id="placesValue" class="stat-v gold">0 / 6</span></div>
           </div>
         </div>
       </div>
@@ -49,7 +50,10 @@
           <canvas id="minimap" width="400" height="400"></canvas>
           <div class="map-n">N</div>
         </div>
-        <div class="card board-card" id="board"></div>
+        <div class="card places-card">
+          <div class="places-head">PLACES TO FIND</div>
+          <div id="places"></div>
+        </div>
       </div>
 
       <div class="hud-bl">
@@ -57,10 +61,11 @@
           <div class="speed-col">
             <div class="speed-line"><span id="speedValue">0</span></div>
             <span class="speed-unit">km/h</span>
+            <span class="gear-tag" id="gearValue">IDLE</span>
           </div>
           <div class="nitro-bottle" aria-hidden="true"><img id="nitroBottle" src="./assets/nitro-bottle.svg" alt="" draggable="false" /></div>
           <div class="nitro-main">
-            <div class="nitro-head"><span class="nitro-label">NITRO</span><span id="nitroStatus">0%</span></div>
+            <div class="nitro-head"><span class="nitro-label">NITRO</span><span id="nitroStatus">60%</span></div>
             <div class="nitro-track"><div id="nitroFill" class="nitro-fill"></div><div class="nitro-mark" title="Nitro ready at 35%"></div></div>
             <div class="ebrake-pill" id="ebrakePill">SPACE · E-BRAKE</div>
           </div>
@@ -69,15 +74,15 @@
 
       <div class="hud-br">
         <div class="hud-buttons">
+          <button id="recoverBtn" class="icon-btn" type="button">BACK TO ROAD <span>R</span></button>
           <button id="camBtn" class="icon-btn" type="button">CAM <span id="camLabel">CHASE</span></button>
           <button id="muteBtn" class="icon-btn" type="button">SOUND <span id="muteLabel">ON</span></button>
         </div>
-        <div class="hint" id="hint">G gas · B brake · A D steer · SPACE e-brake · SHIFT nitro · C cam</div>
+        <div class="hint" id="hint">G gas · B brake/reverse · A D steer · SPACE e-brake · SHIFT nitro · R back to road · C cam · P pause</div>
       </div>
 
       <div id="toasts" aria-live="polite"></div>
-      <div id="countdown" class="countdown hidden"><div class="cd-sub" id="cdSub">GET READY</div><div class="cd-num" id="cdNum">3</div></div>
-      <div id="lapFlash" class="lap-flash"></div>
+      <div id="zoneFlash" class="zone-flash"><div class="zf-k" id="zoneFlashK">PLACE DISCOVERED</div><div class="zf-t" id="zoneFlashT">Base Camp</div></div>
     </div>
 
     <!-- ============================== TOUCH CONTROLS ============================== -->
@@ -126,55 +131,32 @@
     <!-- ============================== TITLE ============================== -->
     <div id="title" class="overlay">
       <div class="title-panel">
-        <div class="eyebrow"><span class="flag"></span>BROWSER RACER · 3 LAPS · 8 KARTS · 7 RIVALS</div>
+        <div class="eyebrow"><span class="flag"></span>FREE-ROAM DRIVING · ONE 4×4 · NO LAPS · NO RIVALS</div>
         <h1 class="logo">JUNGLE<br />RUSH</h1>
-        <div class="logo-sub">CANOPY CIRCUIT</div>
-        <p class="lede">Three laps through golden-hour temple ruins, tiki waters and a timber bridge high above the river. Flick the e-brake for slingshot launches, grab golden idols and pop the nitro bottle to leave the pack behind.</p>
+        <div class="logo-sub">OPEN ROAD</div>
+        <p class="lede">One realistic expedition 4x4, one open golden-hour jungle and nowhere you have to be. Follow the old scenic road across the Canopy Bridge, cut through the forest to the temple ruins, the tiki lagoon and the waterfall, and just drive for fun.</p>
         <div class="chips">
-          <div class="chip"><b>966.7</b><span>stud lap</span></div>
-          <div class="chip"><b>6</b><span>boost pads</span></div>
-          <div class="chip"><b>6</b><span>mud bogs</span></div>
-          <div class="chip"><b>32</b><span>golden idols</span></div>
+          <div class="chip"><b>1</b><span>expedition 4×4</span></div>
+          <div class="chip"><b>6</b><span>places to find</span></div>
+          <div class="chip"><b>6</b><span>turbo strips</span></div>
+          <div class="chip"><b>∞</b><span>free roam</span></div>
         </div>
-        <div class="roster" id="roster"></div>
         <div class="title-cta">
-          <button id="startBtn" class="btn btn-lime" type="button">START RACE <span>▸</span></button>
+          <button id="startBtn" class="btn btn-lime" type="button">START DRIVING <span>▸</span></button>
           <div class="cta-note">No install · runs in this tab · sound on for the full ride</div>
         </div>
         <div class="keys">
           <div><kbd>G</kbd><kbd>W</kbd><kbd>↑</kbd> gas pedal</div>
-          <div><kbd>B</kbd><kbd>S</kbd><kbd>↓</kbd> brake pedal</div>
+          <div><kbd>B</kbd><kbd>S</kbd><kbd>↓</kbd> brake / reverse</div>
           <div><kbd>A</kbd><kbd>D</kbd><kbd>←</kbd><kbd>→</kbd> steer</div>
           <div><kbd>SPACE</kbd> e-brake</div>
           <div><kbd>SHIFT</kbd> nitro bottle</div>
           <div><kbd>C</kbd> camera</div>
+          <div><kbd>R</kbd> back to road</div>
           <div><kbd>P</kbd> pause</div>
         </div>
       </div>
-      <div class="title-foot">Same circuit as the Roblox place · golden-hour realism pass with three.js · keyboard, joy-con touch &amp; gamepad</div>
-    </div>
-
-    <!-- ============================== RESULTS ============================== -->
-    <div id="results" class="overlay hidden">
-      <div class="results-card">
-        <div class="res-head">
-          <div>
-            <div class="eyebrow"><span class="flag"></span>RACE COMPLETE</div>
-            <div id="resPlace" class="res-place">1ST PLACE</div>
-            <div id="resBeat" class="res-beat">Top of the jungle!</div>
-          </div>
-          <div class="res-stats">
-            <div class="res-stat"><span>TIME</span><b id="resTime">0:00.00</b></div>
-            <div class="res-stat"><span>BEST LAP</span><b id="resBest">--:--.-</b></div>
-            <div class="res-stat"><span>IDOLS</span><b id="resIdols">0</b></div>
-          </div>
-        </div>
-        <div class="res-table" id="resTable"></div>
-        <div class="res-foot">
-          <button id="againBtn" class="btn btn-lime" type="button">RACE AGAIN <span>↻</span></button>
-          <div class="res-note" id="resNote">Next race starts automatically in 10s</div>
-        </div>
-      </div>
+      <div class="title-foot">One 4x4 · open jungle map · no opponents, no mud, no collectibles · golden-hour realism with three.js · keyboard, joy-con touch &amp; gamepad</div>
     </div>
 
     <!-- ============================== PAUSE ============================== -->
@@ -184,9 +166,10 @@
         <div class="pause-title">PAUSED</div>
         <div class="pause-actions">
           <button id="resumeBtn" class="btn btn-lime" type="button">RESUME <span>▸</span></button>
-          <button id="restartBtn" class="btn btn-ghost" type="button">RESTART RACE <span>↻</span></button>
+          <button id="recoverPauseBtn" class="btn btn-ghost" type="button">BACK TO ROAD <span>⤴</span></button>
+          <button id="restartBtn" class="btn btn-ghost" type="button">RESTART DRIVE <span>↻</span></button>
         </div>
-        <div class="cta-note">Press <kbd>P</kbd> to jump back in</div>
+        <div class="cta-note">Press <kbd>P</kbd> to jump back in · <kbd>R</kbd> restarts the drive from the gate</div>
       </div>
     </div>
 
@@ -194,7 +177,7 @@
       <div class="loader-card">
         <div class="brand-mark big"></div>
         <div class="loader-title">JUNGLE RUSH</div>
-        <div class="loader-sub" id="loaderSub">Building the canopy circuit…</div>
+        <div class="loader-sub" id="loaderSub">Opening the jungle road…</div>
       </div>
     </div>
   </div>

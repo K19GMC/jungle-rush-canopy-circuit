@@ -5,58 +5,11 @@ import { getSurfaceLibrary, dress } from './materials.js';
 import { TRACK as T, nearestTrack, fbm, noise2, mulberry32 } from './track.js';
 import { clamp, lerp, smoothstep } from './geo.js';
 import { makeCloudTexture, makeGlowTexture } from './textures.js';
+import { WATER_Y, WORLD, waterEdge, heightAt, TEMPLE, TEMPLE_Y } from './surface.js';
 
-export const WATER_Y = -0.42;
-export const WORLD = { X0: -250, X1: 230, Z0: -240, Z1: 220, CELL: 4 };
+export { WATER_Y, WORLD, waterEdge, heightAt, TEMPLE, TEMPLE_Y };
 const RIVER = T.river;
-
-// Signed distance to the nearest water edge (negative inside river, lagoon or plunge pool).
-export function waterEdge(x, z) {
-  let best = Infinity;
-  for (let i = 0; i < RIVER.length - 1; i++) {
-    const ax = RIVER[i][0], az = RIVER[i][1], bx = RIVER[i + 1][0], bz = RIVER[i + 1][1];
-    const dx = bx - ax, dz = bz - az;
-    const l2 = dx * dx + dz * dz || 1;
-    let t = ((x - ax) * dx + (z - az) * dz) / l2;
-    t = t < 0 ? 0 : t > 1 ? 1 : t;
-    const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t));
-    const hw = 8.2 - 2.5 * ((i + t) / (RIVER.length - 1));
-    if (d - hw < best) best = d - hw;
-  }
-  let ex = (x - 22) / 38, ez = (z - 38) / 30;
-  let e = Math.sqrt(ex * ex + ez * ez);
-  if ((e - 1) * 31 < best) best = (e - 1) * 31;
-  ex = (x + 104) / 18; ez = (z + 163) / 15.5;
-  e = Math.sqrt(ex * ex + ez * ez);
-  if ((e - 1) * 16 < best) best = (e - 1) * 16;
-  return best;
-}
-
 const _near = {};
-function rawHeight(x, z) {
-  const base = -2.05 + (fbm(x * 0.021 + 11.3, z * 0.021 + 5.7, 3) - 0.5) * 2.5 + (noise2(x * 0.09 + 3, z * 0.09 + 8) - 0.5) * 0.4;
-  const near = nearestTrack(x, z, _near);
-  const yT = near.y - 0.52;
-  const t = smoothstep(near.dist, 14.2, 54.0);
-  let h = base + (yT - base) * (1 - t);
-  const edge = waterEdge(x, z);
-  if (edge < 13) {
-    const m = 1 - smoothstep(edge, -2.0, 12.5);
-    h += (-3.0 - h) * m;
-  }
-  return h;
-}
-
-export const TEMPLE = { x: 20, z: -68 };
-export const TEMPLE_Y = rawHeight(TEMPLE.x, TEMPLE.z);
-
-// Final terrain height, with a flattened clearing for the temple ruin.
-export function heightAt(x, z) {
-  let h = rawHeight(x, z);
-  const td = Math.hypot(x - TEMPLE.x, z - TEMPLE.z);
-  if (td < 32) h += (TEMPLE_Y - h) * (1 - smoothstep(td, 21, 32));
-  return h;
-}
 
 // ------------------------------------------------------------------ sky + lights
 export function buildSky(scene, renderer) {
@@ -118,7 +71,7 @@ export function buildSky(scene, renderer) {
   const shadowSize = maxTex >= 4096 ? 2048 : 1024;
   sun.shadow.mapSize.set(shadowSize, shadowSize);
   const sc = sun.shadow.camera;
-  sc.left = -220; sc.right = 220; sc.top = 220; sc.bottom = -220; sc.near = 30; sc.far = 760;
+  sc.left = -260; sc.right = 260; sc.top = 260; sc.bottom = -260; sc.near = 30; sc.far = 900;
   sun.shadow.bias = -0.00045;
   sun.shadow.normalBias = 0.65;
   sun.shadow.radius = 3.2;

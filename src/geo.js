@@ -26,7 +26,7 @@ export const G_CONE = ni(new THREE.ConeGeometry(0.5, 1, 10));
 export const G_CIRCLE = ni(new THREE.CircleGeometry(1, 24));
 
 // Smooth, beveled box with analytic normals: a subdivided cube whose vertices are pushed out of
-// an inner box by radius `r`. Used for the hero karts' high-poly bodywork (proper highlight roll-off).
+// an inner box by radius `r`. Used for the expedition 4x4's high-poly bodywork (proper highlight roll-off).
 export function roundedBoxGeometry(w, h, d, r = 0.1, seg = 4) {
   const hx = w / 2, hy = h / 2, hz = d / 2;
   const rr = Math.max(0.0001, Math.min(r, hx, hy, hz));

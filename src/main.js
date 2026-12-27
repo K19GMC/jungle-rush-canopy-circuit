@@ -1,16 +1,17 @@
-// Jungle Rush: Canopy Circuit — browser entry point: boot, game loop, cameras, events, UI wiring.
+// Jungle Rush: Open Road — browser entry point: boot, free-roam loop, cameras, effects, UI wiring.
+// One realistic 4x4, one open jungle map, no rivals, no laps, no timers.
 import * as THREE from 'three';
 import { CFG, LIGHTING } from './config.js';
-import { TRACK as T, pose, wrapS } from './track.js';
+import { TRACK as T } from './track.js';
 import { clamp } from './geo.js';
 import { buildWorld } from './world.js';
-import { createKart, updateKarts } from './karts.js';
+import { createCar, updateCar } from './car.js';
+import { Drive } from './drive.js';
 import { Particles } from './effects.js';
 import { GameAudio } from './audio.js';
 import { Input } from './input.js';
-import { HUD, fmtTime } from './hud.js';
+import { HUD } from './hud.js';
 import { CameraRig } from './camera.js';
-import { Race } from './game.js';
 import { makeFlameTexture, makeGlowTexture } from './textures.js';
 import { installHeightMist } from './atmosphere.js';
 import { PostFX } from './post.js';
@@ -46,7 +47,7 @@ async function boot() {
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
   } catch (err) {
-    if (loaderSub) loaderSub.textContent = 'This browser could not start WebGL, which the 3D circuit needs. Try a recent Chrome, Edge, Firefox or Safari with hardware acceleration enabled.';
+    if (loaderSub) loaderSub.textContent = 'This browser could not start WebGL, which the 3D jungle needs. Try a recent Chrome, Edge, Firefox or Safari with hardware acceleration enabled.';
     return;
   }
   const quality = detectQuality();
@@ -58,7 +59,7 @@ async function boot() {
   renderer.toneMappingExposure = LIGHTING.exposure;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  // The sun never moves, so the shadow atlas is refreshed every other frame (plenty for moving karts)
+  // The sun never moves, so the shadow atlas is refreshed every other frame (plenty for one 4x4)
   // instead of being rendered twice per displayed frame.
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
@@ -69,6 +70,7 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.5, 2600);
   const hud = new HUD();
   const audio = new GameAudio();
+  hud.onDiscover = () => audio.discover();
 
   // ---------------------------------------------------------------- build the world
   if (loaderSub) loaderSub.textContent = 'Raising the jungle canopy…';
@@ -76,23 +78,21 @@ async function boot() {
   const world = buildWorld(scene, renderer, { quality });
   mark('world');
 
-  if (loaderSub) loaderSub.textContent = 'Rolling eight karts onto the grid…';
+  // ---------------------------------------------------------------- the one and only 4x4
+  if (loaderSub) loaderSub.textContent = 'Rolling the expedition 4x4 out of base camp…';
   await nextFrame();
-  const race = new Race(((Date.now() & 0x7fffffff) ^ 0x5f3759df) >>> 0 || 1);
+  const drive = new Drive({ colliders: world.colliders });
   const glowTex = makeGlowTexture();
   const flameTex = makeFlameTexture();
-  const karts = race.racers.map((r) => {
-    const k = createKart(r, glowTex, flameTex);
-    scene.add(k.group);
-    return k;
-  });
-  // Mist patch also covers the kart materials created just above.
+  const car = createCar(glowTex, flameTex);
+  scene.add(car.group);
+  // Mist patch also covers the 4x4's clear-coat paint, glass and rubber created just above.
   installHeightMist(scene, quality === 'low' ? { strength: 0.36 } : undefined);
   const sparks = new Particles(scene, 900, THREE.AdditiveBlending);
-  const dirt = new Particles(scene, 260, THREE.NormalBlending);
-  const smoke = new Particles(scene, 320, THREE.NormalBlending);
+  const dust = new Particles(scene, 360, THREE.NormalBlending);
+  const smoke = new Particles(scene, 380, THREE.NormalBlending);
   const cameraRig = new CameraRig(camera);
-  mark('karts');
+  mark('car');
 
   // ---------------------------------------------------------------- post-processing + planar water reflection
   if (world.water.usePlanar) renderer.clippingPlanes = [world.water.clipPlane];
@@ -105,12 +105,7 @@ async function boot() {
   let time = 0;
   let last = performance.now();
   let paused = false;
-  let resultsShown = false;
-  let resultsAt = 0;
-  let inRaceUI = false;
-  let greenTimer = 0;
-  let goHideTimer = 0;
-  let lastCdNum = -1;
+  let drivingUI = false;
   let emitAcc = 0;
   let muted = false;
 
@@ -136,10 +131,14 @@ async function boot() {
     else if (code === 'KeyP' || code === 'Escape') togglePause();
     else if (code === 'PadPause') {
       if (paused) resume();
-      else if (race.state === 'idle' || resultsShown) primaryAction();
+      else if (drive.state === 'idle') primaryAction();
       else togglePause();
-    } else if (code === 'Enter' || code === 'NumpadEnter' || code === 'Space' || code === 'PadPrimary') primaryAction();
-    else if (code === 'KeyR') { if (paused) restartFromPause(); }
+    } else if (code === 'Enter' || code === 'NumpadEnter' || code === 'PadPrimary') primaryAction();
+    else if (code === 'Space') { if (drive.state === 'idle' || paused) primaryAction(); }
+    else if (code === 'KeyR') {
+      if (paused) restartDrive();
+      else recoverCar();
+    }
   }
 
   function wireButton(id, fn) {
@@ -152,58 +151,45 @@ async function boot() {
     });
   }
   wireButton('startBtn', () => {
-    if (race.state !== 'idle') return;
+    if (drive.state !== 'idle') return;
     audio.click();
-    startRace();
-  });
-  wireButton('againBtn', () => {
-    if (!resultsShown || race.state !== 'finished') return;
-    audio.click();
-    startRace();
+    startDrive();
   });
   wireButton('resumeBtn', () => resume());
-  wireButton('restartBtn', () => restartFromPause());
+  wireButton('recoverPauseBtn', () => recoverCar(true));
+  wireButton('restartBtn', () => restartDrive());
+  wireButton('recoverBtn', () => recoverCar());
   wireButton('camBtn', () => cycleCamera());
   wireButton('muteBtn', () => toggleMute());
   hud.setCamLabel(cameraRig.label);
   hud.setMuteLabel(true);
 
   // ---------------------------------------------------------------- flow control
-  function startRace() {
+  function startDrive() {
     audio.init();
     paused = false;
-    resultsShown = false;
-    inRaceUI = true;
-    goHideTimer = 0;
-    greenTimer = 0;
-    lastCdNum = -1;
+    drivingUI = true;
     emitAcc = 0;
+    hud.resetDrive();
     hud.hideTitle();
-    hud.hideResults();
     hud.hidePause();
-    hud.hideCountdown();
     hud.showHud();
-    world.gate.setLamps(0, false);
-    cameraRig.onRaceStart();
-    race.startCountdown();
+    cameraRig.onStart();
+    drive.start();
     syncTouch();
   }
 
   function primaryAction() {
-    if (race.state === 'idle') {
-      startRace();
+    if (drive.state === 'idle') {
       audio.click();
-    } else if (resultsShown && race.state === 'finished' && performance.now() - resultsAt > 320) {
-      startRace();
-      audio.click();
+      startDrive();
     } else if (paused) {
       resume();
     }
   }
 
   function showPause() {
-    if (paused) return;
-    if (race.state !== 'countdown' && race.state !== 'racing') return;
+    if (paused || drive.state !== 'driving') return;
     paused = true;
     hud.showPause();
     syncTouch();
@@ -218,19 +204,24 @@ async function boot() {
   }
   function togglePause() {
     if (paused) resume();
-    else {
-      if (race.state === 'countdown' || race.state === 'racing') {
-        showPause();
-        audio.click();
-      }
-    }
+    else if (drive.state === 'driving') { showPause(); audio.click(); }
   }
-  function restartFromPause() {
-    pageClick();
-    paused = false;
-    startRace();
+  function restartDrive() {
+    audio.click();
+    startDrive();
   }
-  function pageClick() { audio.click(); }
+
+  // Put the 4x4 back on the nearest road, facing along it. Works mid-drive or from the pause card.
+  function recoverCar(fromPause = false) {
+    if (drive.state !== 'driving') return;
+    if (fromPause) { paused = false; hud.hidePause(); last = performance.now(); }
+    else if (paused) return;
+    drive.recover();
+    cameraRig.snap();
+    audio.recover();
+    hud.zoneFlash('BACK ON THE ROAD', drive.car.area, 'lime');
+    syncTouch();
+  }
 
   function cycleCamera() {
     cameraRig.cycle();
@@ -245,15 +236,14 @@ async function boot() {
   }
 
   function syncTouch() {
-    const show = touchUI && inRaceUI && !paused && !resultsShown
-      && (race.state === 'countdown' || race.state === 'racing');
+    const show = touchUI && drivingUI && !paused && drive.state === 'driving';
     hud.setTouchVisible(show);
   }
 
-  // Auto-pause when the tab is hidden mid-race so nobody comes back to a crashed kart.
+  // Auto-pause when the tab is hidden mid-drive so nobody comes back to a crashed 4x4.
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
-    if (document.hidden && !paused && !resultsShown && (race.state === 'countdown' || race.state === 'racing')) {
+    if (document.hidden && !paused && drive.state === 'driving') {
       paused = true;
       hud.showPause();
       syncTouch();
@@ -274,10 +264,11 @@ async function boot() {
   // Smoothed speed / boost factors drive the radial speed blur and edge fringe.
   let fxSpeed = 0, fxBoost = 0;
   function renderFrame(dt = 0.016) {
-    const h = race.human();
-    const racing = race.state === 'racing';
-    const ts = racing ? Math.min(1.25, Math.max(0, (h.speed - 18) / (CFG.playerMaxSpeed - 18))) : 0;
-    const tb = racing && h.boostTimer > 0.05 ? 1 : 0;
+    const c = drive.car;
+    const live = drive.state === 'driving' && !paused;
+    const topRef = CFG.maxSpeed * CFG.boostMultiplier;
+    const ts = live ? clamp((c.speedAbs - 14) / (topRef - 14), 0, 1) : 0;
+    const tb = live && c.boostTimer > 0.05 ? 1 : 0;
     const k = Math.min(1, dt * 5.5);
     fxSpeed += (ts - fxSpeed) * k;
     fxBoost += (tb - fxBoost) * k;
@@ -288,217 +279,161 @@ async function boot() {
   }
 
   // ---------------------------------------------------------------- particle effects
-  const _EP = {};
+  // Car-local offset -> world position. Local +X = right, +Y = up, +Z = behind the 4x4.
+  function carPoint(c, lx, ly, lz) {
+    const cs = Math.cos(c.yaw), sn = Math.sin(c.yaw);
+    return { x: c.x + cs * lx + sn * lz, y: c.y + ly, z: c.z - sn * lx + cs * lz };
+  }
 
-  function emitBoost(r, source) {
-    const human = r.isHuman;
-    const n = human ? 30 : 7;
-    pose(wrapS(r.d), r.lane, 1.2, _EP);
+  function emitBoost(c, source) {
     const colors = source === 'pad' ? ['#ffd23f', '#4ce4e0', '#fff2b0']
       : source === 'ebrake' ? ['#c6f04a', '#4ce4e0', '#f7f1df']
-        : source === 'nitro' ? ['#ffd23f', '#ff8a3c', '#fff2b0']
-          : ['#ffb040', '#ff7a2a'];
-    for (let i = 0; i < n; i++) {
-      const side = (Math.random() - 0.5) * 3.4;
-      const back = 4 + Math.random() * 15;
+        : ['#ffd23f', '#ff8a3c', '#fff2b0'];
+    const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw);
+    const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
+    for (let i = 0; i < 28; i++) {
+      const side = i % 2 === 0 ? -0.62 : 0.62;
+      const p = carPoint(c, side + (Math.random() - 0.5) * 0.22, 0.56, 2.58);
+      const back = 6 + Math.random() * 15;
       sparks.spawn(
-        _EP.x - _EP.fx * 3.1 + _EP.rx * side, _EP.y + (Math.random() - 0.2) * 1.3, _EP.z - _EP.fz * 3.1 + _EP.rz * side,
-        -_EP.fx * back + _EP.rx * side * 1.4 + (Math.random() - 0.5) * 3,
-        1.2 + Math.random() * 4.5,
-        -_EP.fz * back + _EP.rz * side * 1.4 + (Math.random() - 0.5) * 3,
-        0.3 + Math.random() * 0.42, 0.34 + Math.random() * 0.42, colors[i % colors.length],
+        p.x, p.y, p.z,
+        -fx * back + rx * side * 0.9 + (Math.random() - 0.5) * 2.6,
+        1.0 + Math.random() * 4.2,
+        -fz * back + rz * side * 0.9 + (Math.random() - 0.5) * 2.6,
+        0.3 + Math.random() * 0.42, 0.32 + Math.random() * 0.42, colors[i % colors.length],
         { gravity: -6, drag: 1.3, alpha: 0.95, grow: 0.3 }
       );
     }
   }
 
-  function emitMud(r, human) {
-    const n = human ? 22 : 5;
-    pose(wrapS(r.d), r.lane, 0.5, _EP);
-    const colors = ['#4a2e1b', '#5e3d25', '#3d2515', '#6e4b2c'];
+  function emitBump(c, impact) {
+    const n = Math.min(22, Math.round(6 + impact * 0.5));
     for (let i = 0; i < n; i++) {
-      const side = (Math.random() - 0.5) * 4.4;
-      dirt.spawn(
-        _EP.x + _EP.rx * side, _EP.y + Math.random() * 0.5, _EP.z + _EP.rz * side,
-        -_EP.fx * (3 + Math.random() * 7) + _EP.rx * side * 1.8 + (Math.random() - 0.5) * 3,
-        3 + Math.random() * 7.5,
-        -_EP.fz * (3 + Math.random() * 7) + _EP.rz * side * 1.8 + (Math.random() - 0.5) * 3,
-        0.45 + Math.random() * 0.45, 0.45 + Math.random() * 0.45, colors[i % colors.length],
-        { gravity: -26, drag: 0.35, alpha: 0.95, grow: 0.55 }
+      const a = Math.random() * Math.PI * 2;
+      const p = carPoint(c, (Math.random() - 0.5) * 2.3, 0.3 + Math.random() * 0.6, (Math.random() - 0.5) * 4.4);
+      dust.spawn(
+        p.x, p.y, p.z,
+        Math.cos(a) * (1.5 + Math.random() * 3.6), 1.1 + Math.random() * 3.2, Math.sin(a) * (1.5 + Math.random() * 3.6),
+        0.45 + Math.random() * 0.4, 0.55 + Math.random() * 0.55, i % 3 === 0 ? '#d8b77a' : '#b9a27a',
+        { gravity: -5, drag: 1.6, alpha: 0.62, grow: 0.9 }
       );
     }
-  }
-
-  function emitIdol(idx, n = 20) {
-    const [s, lane] = T.idols[idx];
-    pose(s, lane, 2.2, _EP);
-    const colors = ['#ffd23f', '#fff2a8', '#ffe66b', '#ffffff'];
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, r = Math.random() * 1.4;
-      sparks.spawn(
-        _EP.x + Math.cos(a) * r, _EP.y + (Math.random() - 0.4) * 1.4, _EP.z + Math.sin(a) * r,
-        Math.cos(a) * (1 + Math.random() * 4), 1.5 + Math.random() * 4.5, Math.sin(a) * (1 + Math.random() * 4),
-        0.5 + Math.random() * 0.5, 0.3 + Math.random() * 0.4, colors[i % colors.length],
-        { gravity: -5, drag: 1.1, alpha: 1, grow: 0.15 }
-      );
-    }
-  }
-
-  function emitFinish(r, human) {
-    const n = human ? 100 : 12;
-    pose(wrapS(r.d), r.lane, 2.8, _EP);
-    const colors = [r.color, '#ffd23f', '#c6f04a', '#4ce4e0', '#f7f1df', '#f06a55'];
-    for (let i = 0; i < n; i++) {
-      sparks.spawn(
-        _EP.x + (Math.random() - 0.5) * 5, _EP.y + Math.random() * 3, _EP.z + (Math.random() - 0.5) * 5,
-        -_EP.fx * (2 + Math.random() * 9) + (Math.random() - 0.5) * 16,
-        5 + Math.random() * 12,
-        -_EP.fz * (2 + Math.random() * 9) + (Math.random() - 0.5) * 16,
-        1.1 + Math.random() * 0.9, 0.34 + Math.random() * 0.4, colors[i % colors.length],
-        { gravity: -13, drag: 0.9, alpha: 1, grow: 0.1 }
-      );
+    if (impact > 9) {
+      for (let i = 0; i < 8; i++) {
+        const p = carPoint(c, (Math.random() - 0.5) * 2.1, 0.55 + Math.random() * 0.5, -2.3 + Math.random() * 4.6);
+        sparks.spawn(
+          p.x, p.y, p.z, (Math.random() - 0.5) * 9, 2 + Math.random() * 4.5, (Math.random() - 0.5) * 9,
+          0.25 + Math.random() * 0.25, 0.28 + Math.random() * 0.12, '#ffd23f',
+          { gravity: -12, drag: 1.0, alpha: 0.9, grow: 0.2 }
+        );
+      }
     }
   }
 
   function updateEffects(dt) {
-    // Continuous trails from the player's kart while sliding on the e-brake, boosting or ploughing through mud.
-    if (race.state === 'racing' && !paused) {
+    if (drive.state === 'driving' && !paused) {
       emitAcc += dt;
       if (emitAcc >= 0.028) {
         emitAcc = 0;
-        const h = race.human();
-        pose(wrapS(h.d), h.lane, 1.15, _EP);
-        const dir = h.ebrakeActive ? (h.ebrakeDir || 1) : 0;
-        if (dir !== 0) {
-          const hot = h.ebrakeCharge >= CFG.ebrakeThreshold;
+        const c = drive.car;
+        const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw);
+        const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
+        const sp = c.speedAbs;
+
+        // Locked rear tyres: smoke from both rear wheels plus rim sparks on the loaded side.
+        if (c.ebrakeActive) {
+          const hot = c.ebrakeCharge >= CFG.ebrakeThreshold;
+          const dir = c.ebrakeDir || 1;
           for (let k = 0; k < 2; k++) {
-            const s = (k === 0 ? -1 : 1) * 2.0;
-            // tyre smoke from both locked rear wheels
+            const side = (k === 0 ? -1 : 1) * 0.93;
+            const p = carPoint(c, side, 0.14, 1.67);
             smoke.spawn(
-              _EP.x - _EP.fx * 1.9 + _EP.rx * s, _EP.y - 0.3, _EP.z - _EP.fz * 1.9 + _EP.rz * s,
-              -_EP.fx * (2 + Math.random() * 3) + _EP.rx * s * 0.9 + (Math.random() - 0.5) * 1.6, 1.2 + Math.random() * 2.2,
-              -_EP.fz * (2 + Math.random() * 3) + _EP.rz * s * 0.9 + (Math.random() - 0.5) * 1.6,
-              0.5 + Math.random() * 0.45, 0.7 + Math.random() * 0.6, hot ? '#f2efe2' : '#c9c6ba',
-              { gravity: 1.6, drag: 1.6, alpha: 0.5, grow: 0.9 }
+              p.x + (Math.random() - 0.5) * 0.4, p.y, p.z + (Math.random() - 0.5) * 0.4,
+              -fx * (2 + Math.random() * 3) + (Math.random() - 0.5) * 1.8, 1.2 + Math.random() * 2.2,
+              -fz * (2 + Math.random() * 3) + (Math.random() - 0.5) * 1.8,
+              0.55 + Math.random() * 0.5, 0.85 + Math.random() * 0.7, hot ? '#f2efe2' : '#c9c6ba',
+              { gravity: 1.6, drag: 1.5, alpha: 0.42, grow: 0.9 }
             );
-            // rim-light sparks kicked up on the loaded side
-            if (k === (dir > 0 ? 0 : 1)) continue;
+            if (k === (dir > 0 ? 1 : 0) || sp < 10) continue;
             sparks.spawn(
-              _EP.x - _EP.fx * 1.6 + _EP.rx * s * dir, _EP.y - 0.42, _EP.z - _EP.fz * 1.6 + _EP.rz * s * dir,
-              -_EP.fx * (3 + Math.random() * 3) + _EP.rx * s * 1.6, 1.5 + Math.random() * 2.5, -_EP.fz * (3 + Math.random() * 3) + _EP.rz * s * 1.6,
+              p.x, p.y, p.z,
+              -fx * (3 + Math.random() * 3) + rx * side * dir * 2.2, 1.5 + Math.random() * 2.6,
+              -fz * (3 + Math.random() * 3) + rz * side * dir * 2.2,
               0.24 + Math.random() * 0.2, 0.28 + Math.random() * 0.28, hot ? '#ffe27a' : '#ffb45a',
               { gravity: 2, drag: 1.5, alpha: 0.85, grow: 0.25 }
             );
           }
         }
-        if (h.boostTimer > 0.05 && h.speed > 20) {
-          const side = (Math.random() < 0.5 ? -1 : 1) * 0.48;
+
+        // Afterburner sparks while the nitro bottle, turbo strip or e-brake slingshot is firing.
+        if (c.boostTimer > 0.05 && sp > 12) {
+          const side = (Math.random() < 0.5 ? -1 : 1) * 0.62;
+          const p = carPoint(c, side, 0.56, 2.72);
           sparks.spawn(
-            _EP.x - _EP.fx * 3.5 + _EP.rx * side, _EP.y + 0.25, _EP.z - _EP.fz * 3.5 + _EP.rz * side,
-            -_EP.fx * (7 + Math.random() * 8) + (Math.random() - 0.5) * 2, 0.5 + Math.random() * 2, -_EP.fz * (7 + Math.random() * 8) + (Math.random() - 0.5) * 2,
+            p.x, p.y, p.z,
+            -fx * (7 + Math.random() * 8) + (Math.random() - 0.5) * 2, 0.5 + Math.random() * 2,
+            -fz * (7 + Math.random() * 8) + (Math.random() - 0.5) * 2,
             0.2 + Math.random() * 0.22, 0.3 + Math.random() * 0.3, Math.random() < 0.5 ? '#ffb030' : '#ffd23f',
             { gravity: 0, drag: 1.2, alpha: 0.9, grow: 0.2 }
           );
         }
-        if (h.slowTimer > 0 && h.speed > 12) {
+
+        // Dust kicked up by the rear tyres when roaming off the paved road.
+        if (c.offRoad > 0.3 && sp > 5) {
+          const rate = c.offRoad * Math.min(1, sp / 22);
           for (let k = 0; k < 2; k++) {
-            const side = (Math.random() - 0.5) * 4.2;
-            dirt.spawn(
-              _EP.x - _EP.fx * 2.4 + _EP.rx * side, _EP.y - 0.5, _EP.z - _EP.fz * 2.4 + _EP.rz * side,
-              -_EP.fx * (2 + Math.random() * 4) + _EP.rx * side * 1.5 + (Math.random() - 0.5) * 3, 2.5 + Math.random() * 4.5,
-              -_EP.fz * (2 + Math.random() * 4) + _EP.rz * side * 1.5 + (Math.random() - 0.5) * 3,
-              0.4 + Math.random() * 0.3, 0.4 + Math.random() * 0.4, Math.random() < 0.5 ? '#4a2e1b' : '#5e3d25',
-              { gravity: -24, drag: 0.4, alpha: 0.9, grow: 0.5 }
+            if (Math.random() > rate) continue;
+            const side = (k === 0 ? -1 : 1) * 0.93;
+            const p = carPoint(c, side, 0.16, 1.67);
+            dust.spawn(
+              p.x, p.y, p.z,
+              -fx * (1.5 + Math.random() * 3) + (Math.random() - 0.5) * 2.4, 1.2 + Math.random() * 2.4,
+              -fz * (1.5 + Math.random() * 3) + (Math.random() - 0.5) * 2.4,
+              0.55 + Math.random() * 0.45, 0.6 + Math.random() * 0.6, Math.random() < 0.5 ? '#d8b77a' : '#bfa678',
+              { gravity: -2.5, drag: 1.4, alpha: 0.36, grow: 0.9 }
             );
           }
         }
       }
     }
     sparks.update(dt);
-    dirt.update(dt);
+    dust.update(dt);
     smoke.update(dt);
   }
 
-  // ---------------------------------------------------------------- race events → HUD, audio, effects
-  function showResults() {
-    if (resultsShown) return;
-    resultsShown = true;
-    resultsAt = performance.now();
-    hud.setResultsNote(race.stateT);
-    hud.showResults(race);
-    syncTouch();
-  }
-
-  function handleRaceEvent(ev) {
+  // ---------------------------------------------------------------- drive events → HUD, audio, effects
+  function handleEvent(ev) {
     switch (ev.type) {
       case 'go': {
+        // Engine catches; the HUD's first update immediately flashes "Place discovered · Base Camp".
         audio.goBeep();
-        world.gate.setLamps(0, true);
-        greenTimer = 2.2;
-        goHideTimer = 0.95;
-        lastCdNum = 0;
-        hud.showCountdown('GO!', { go: true, sub: 'GO GO GO!' });
         break;
       }
       case 'boost': {
-        const r = race.racers[ev.racerId - 1];
-        if (r) emitBoost(r, ev.source);
-        if (ev.racerId === 1) {
-          if (ev.source === 'pad') { audio.pad(); hud.toast('BOOST PAD!', 'cyan'); }
-          else if (ev.source === 'ebrake') { audio.driftBoost(); hud.toast('E-BRAKE LAUNCH!', 'lime'); }
-          else if (ev.source === 'nitro') { audio.nitro(); hud.toast('NITRO!', 'gold'); }
-        }
+        emitBoost(drive.car, ev.source);
+        if (ev.source === 'pad') { audio.pad(); hud.toast('TURBO STRIP!', 'cyan'); }
+        else if (ev.source === 'ebrake') { audio.driftBoost(); hud.toast('E-BRAKE LAUNCH!', 'lime'); }
+        else { audio.nitro(); hud.toast('NITRO!', 'gold'); }
         break;
       }
-      case 'mud': {
-        const r = race.racers[ev.racerId - 1];
-        if (r) emitMud(r, ev.racerId === 1);
-        if (ev.racerId === 1) { audio.mud(); hud.toast('MUD BOG!', 'coral'); }
+      case 'bump': {
+        emitBump(drive.car, ev.impact);
+        audio.bump(ev.impact, !!ev.edge);
         break;
       }
-      case 'idol': {
-        if (ev.active) break; // respawned: the idol simply reappears
-        emitIdol(ev.idx, ev.racerId === 1 ? 18 : 8);
-        if (ev.racerId === 1) {
-          audio.idol();
-          hud.toast('GOLDEN IDOL · +12% NITRO', 'gold');
-        }
-        break;
-      }
-      case 'lap': {
-        if (ev.lap < CFG.laps) {
-          audio.lap();
-          const final = ev.lap === CFG.laps - 1;
-          hud.lapFlash(final ? 'FINAL LAP!' : `LAP ${ev.lap + 1} / ${CFG.laps}`, final);
-        }
-        break;
-      }
-      case 'finish': {
-        const r = race.racers[ev.racerId - 1];
-        if (r) emitFinish(r, ev.racerId === 1);
-        if (ev.racerId === 1) {
-          audio.finish();
-          hud.toast(`${fmtTime(r.finishTime, 2)} · FINISH!`, 'gold');
-        }
-        break;
-      }
-      case 'raceover': {
-        showResults();
-        break;
-      }
-      case 'autorestart': {
-        startRace();
+      case 'recover': {
+        cameraRig.snap();
         break;
       }
       default:
-        break; // 'countdown' and anything unknown
+        break; // 'zone' changes show up in the area card; HUD flashes newly found places itself
     }
   }
 
   // ---------------------------------------------------------------- resize-safe first pose
-  updateKarts(karts, race, 0, 0.016);
-  world.update(0, 0, race);
-  cameraRig.update(0.016, 0, race);
+  updateCar(car, drive, 0, 0.016);
+  world.update(0, 0);
+  cameraRig.update(0.016, 0, drive);
   renderFrame(0.016);
   mark('firstRender');
 
@@ -517,48 +452,30 @@ async function boot() {
     if (!paused) {
       const dt = rawDt;
       time += dt;
-      if (race.state === 'countdown' || race.state === 'racing') {
-        race.input.throttle = inp.throttle;
-        race.input.steer = inp.steer;
-        race.input.ebrake = inp.ebrake;
-        race.input.boost = inp.boost;
+      if (drive.state === 'driving') {
+        drive.input.throttle = inp.throttle;
+        drive.input.steer = inp.steer;
+        drive.input.ebrake = inp.ebrake;
+        drive.input.boost = inp.boost;
       }
-      race.step(dt);
+      drive.step(dt);
 
-      // Events pushed during this step (autorestart may push new ones for the next frame).
-      if (race.events.length) {
-        const evs = race.events.splice(0, race.events.length);
-        for (const ev of evs) handleRaceEvent(ev);
-      }
-
-      // Countdown numerals, GO fade-out and start-lamp lifecycle.
-      if (race.state === 'countdown') {
-        const v = race.countdownView();
-        if (v.num !== lastCdNum) {
-          lastCdNum = v.num;
-          hud.showCountdown(v.num, { sub: 'GET READY' });
-          audio.countBeep();
-          world.gate.setLamps(v.lamps, false);
-        }
-        if (goHideTimer > 0) { goHideTimer = 0; hud.hideCountdown(); }
-      } else if (race.state === 'racing') {
-        if (goHideTimer > 0) { goHideTimer -= dt; if (goHideTimer <= 0) hud.hideCountdown(); }
-        if (greenTimer > 0) { greenTimer -= dt; if (greenTimer <= 0) world.gate.setLamps(0, false); }
+      // Events pushed during this step (recover/start may push new ones for the next frame).
+      if (drive.events.length) {
+        const evs = drive.events.splice(0, drive.events.length);
+        for (const ev of evs) handleEvent(ev);
       }
 
-      world.update(dt, time, race);
-      updateKarts(karts, race, time, dt);
+      world.update(dt, time);
+      updateCar(car, drive, time, dt);
       updateEffects(dt);
-      cameraRig.update(dt, time, race);
+      cameraRig.update(dt, time, drive);
 
-      if (inRaceUI) {
-        hud.update(race);
-        if (resultsShown && race.state === 'finished') hud.setResultsNote(race.stateT);
-      }
+      if (drivingUI) hud.update(drive);
       syncTouch();
 
-      const h = race.human();
-      audio.updateEngine(h.speed, race.state === 'racing', race.state === 'racing' && h.boostTimer > 0.05);
+      const c = drive.car;
+      audio.updateEngine(c.speedAbs, drive.state === 'driving', drive.state === 'driving' && c.boostTimer > 0.05);
     } else {
       audio.updateEngine(0, false, false);
     }
@@ -576,11 +493,15 @@ async function boot() {
   hud.hideLoading();
 
   // Handy for debugging and automated smoke tests (not used by gameplay).
-  window.__jungleRush = { race, world, karts, cameraRig, hud, input, audio, renderer, scene, camera, post, quality, startRace, timings, track: T, wrapS, get paused() { return paused; } };
+  window.__jungleRush = {
+    drive, world, car, cameraRig, hud, input, audio, renderer, scene, camera, post, quality,
+    startDrive, restartDrive, recoverCar, timings, track: T,
+    get paused() { return paused; },
+  };
 }
 
 boot().catch((err) => {
   console.error('[Jungle Rush] boot failed:', err);
   const sub = $('loaderSub');
-  if (sub) sub.textContent = 'The circuit failed to start: ' + (err && err.message ? err.message : String(err));
+  if (sub) sub.textContent = 'The jungle road failed to start: ' + (err && err.message ? err.message : String(err));
 });

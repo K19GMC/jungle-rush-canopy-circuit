@@ -1,44 +1,50 @@
-// Jungle Rush: Canopy Circuit - browser tuning. Mirrors src/RacingConfig.luau of the Roblox place.
+// Jungle Rush: Open Road — free-roam driving tuning. One realistic 4x4, no laps, no rivals.
 export const CFG = {
-  laps: 3,
-  maxRacers: 8,
-  driveHalf: 9.0,
+  // Longitudinal handling. One world unit is treated as one metre for the HUD (3.6 km/h per unit/s).
+  maxSpeed: 46,              // ~166 km/h on tarmac
+  reverseSpeed: 16,
+  accel: 25,
+  brake: 60,
+  coastDecel: 5.0,
+  offRoadSpeed: 0.78,
+  offRoadAccel: 0.84,
+  offRoadLatAccel: 0.74,
+  latAccel: 18.5,            // sideways grip limit in normal driving, units/s²
+  wheelbase: 3.25,
+  maxSteer: 0.62,            // steering lock at low speed, radians
+  highSpeedSteer: 0.16,
+  steerRate: 5.2,
+  steerReturn: 7.5,
+  gripRoad: 9.0,             // how quickly sideways slide is scrubbed off
+  gripOffRoad: 6.4,
+  speedDisplay: 3.6,         // km/h per unit/s
 
-  // Studs per second, same units as the track spline.
-  playerMaxSpeed: 90,
-  accel: 54,
-  brake: 78,
-  coastDecel: 17,
-  laneSpeed: 15.0,
-  boostMultiplier: 1.34,
+  // Nitro and turbo strips.
+  boostMultiplier: 1.3,
   boostDuration: 1.7,
-  padBoostDuration: 1.55,
+  padBoostDuration: 1.6,
   boostCost: 35,
-  idolBoost: 12,
-  // Emergency brake: hold at speed to lock the rear wheels. Steering bites harder, speed is
-  // scrubbed, and a slide held for ebrakeThreshold seconds fires a slingshot launch on release.
+  nitroRegen: 2.2,           // slow passive refill so the bottle is always worth using
+  padMeterBonus: 18,
+
+  // Emergency brake: lock the rear wheels, slide, then release for a slingshot.
   ebrakeBoostDuration: 1.0,
-  ebrakeThreshold: 0.35,
+  ebrakeThreshold: 0.3,
   ebrakeMaxCharge: 2.0,
-  ebrakeMinSpeed: 22,        // below this the e-brake is just a normal stop
-  ebrakeLaunchMinSpeed: 30,  // no slingshot if you have nearly stopped
-  ebrakeDecel: 26,           // extra studs/s² lost while the rear wheels are locked
-  ebrakeSteer: 1.6,          // steering bite multiplier while sliding
-  ebrakeMeterRate: 8,        // nitro meter % banked per second of sliding
+  ebrakeMinSpeed: 8,
+  ebrakeLaunchMinSpeed: 12,
+  ebrakeDecel: 13,
+  ebrakeGrip: 1.25,
+  ebrakeYaw: 1.45,
+  ebrakeMeterRate: 12,
   ebrakeMaxSpeedScale: 0.96,
-  speedDisplay: 1.6, // HUD km/h per stud/s
 
-  countdownDuration: 3.6,
-  waitDuration: 1.8,
-  resultsDuration: 10,
-  raceLimit: 180,
-  idolRespawn: 9,
-
-  // Racer seats 1..8: seat 1 is always the human. Hex colours match the Roblox karts.
-  colors: ['#36D37C', '#FFB030', '#FF604E', '#4292FF', '#BE68FF', '#22D3D6', '#FF69A4', '#B8E042'],
-  rosterNames: ['Ranger', 'Mango', 'Ziggy', 'Tango', 'Biscuit', 'Pip', 'Kiwi', 'Sprout'],
-  aiSkills: [89.2, 90.3, 88.8, 91.2, 87.8, 89.8, 88.2, 87.2],
-  gridSlot: [5, 7, 3, 1, 2, 4, 6, 8],
+  // Collision and roaming bounds (inside WORLD, with a soft outer buffer).
+  carRadius: 1.75,
+  // Just past the start gate: far enough that the pulled-back portrait chase camera starts in
+  // front of the gate arch, but still well short of the first turbo strip at s = 96.
+  spawnS: 26,
+  bounds: { x0: -282, x1: 262, z0: -272, z1: 252 },
 };
 
 // Golden-hour lighting rig shared by the sky, environment map, water and height fog.

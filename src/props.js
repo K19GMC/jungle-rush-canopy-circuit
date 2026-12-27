@@ -1,10 +1,21 @@
-// Trackside props: signs, boost pads, mud slicks, golden idols and the waterfall.
+// Scenic roadside props: signposts, turbo strips and the waterfall.
 import * as THREE from 'three';
 import { PAL } from './config.js';
 import { TRACK as T, pose } from './track.js';
-import { wbox, wball, tbox, tball, fquad, trackM, flatM, worldM, scaleM, GeoBuilder, G_BOX, G_SPHERE, G_CIRCLE, G_ICO, G_DODE } from './geo.js';
-import { heightAt, WATER_Y } from './terrain.js';
+import { wbox, wball, tbox, trackM, flatM, scaleM, GeoBuilder, G_BOX, G_SPHERE, G_ICO } from './geo.js';
+import { heightAt } from './terrain.js';
 import * as TX from './textures.js';
+
+// Roadside boards for the free-roam map. MUD BOG and FINAL SPRINT are gone with the race.
+export const SCENIC_SIGNS = [
+  { text: 'JUNGLE RUSH', s: 64, lat: -18.8, height: 5.1, width: 10.4 },
+  { text: 'TIKI LAGOON', s: 196, lat: 18.8, height: 5.4, width: 10.6 },
+  { text: 'BASE CAMP', s: 300, lat: 18.8, height: 5.2, width: 9.8 },
+  { text: 'TEMPLE RUINS', s: 458, lat: 18.8, height: 5.6, width: 11.4 },
+  { text: 'WATERFALL', s: 738, lat: -18.8, height: 5.4, width: 9.8 },
+  { text: 'LAGOON BEND', s: 882, lat: 18.8, height: 5.2, width: 10.6 },
+  { text: 'RIVER RUN', s: 930, lat: -18.8, height: 5.2, width: 9.2 },
+];
 
 function canvasTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -22,7 +33,8 @@ function rr(g, x, y, w, h, r) {
 // ------------------------------------------------------------------ signs
 export function buildSigns(scene, B, mats) {
   const P = {};
-  for (const sign of T.signs) {
+  const posts = [];
+  for (const sign of SCENIC_SIGNS) {
     tbox(B.gold, sign.s, sign.lat, sign.height, sign.width + 0.55, 2.8, 0.36, PAL.gold);
     const g = new THREE.Group();
     trackM(sign.s, sign.lat, 0).decompose(g.position, g.quaternion, g.scale);
@@ -41,8 +53,10 @@ export function buildSigns(scene, B, mats) {
       wbox(B.std, P.x, (top + bottom) * 0.5, P.z, 0.52, top - bottom, 0.52, PAL.woodDark);
       wbox(B.std, P.x, top + 0.04, P.z, 0.7, 0.22, 0.7, PAL.woodLight);
       wball(B.neon, P.x, top + 0.4, P.z, 0.74, 0.74, 0.74, PAL.gold);
+      posts.push({ x: P.x, z: P.z, r: 0.55 });
     }
   }
+  return posts;
 }
 
 // ------------------------------------------------------------------ boost pads
@@ -78,47 +92,6 @@ export function buildPads(scene) {
   return {
     update(time) { glowMat.opacity = 0.26 + 0.12 * Math.sin(time * 4.2); },
   };
-}
-
-// ------------------------------------------------------------------ mud slicks
-export function buildMuds(B) {
-  for (const [s, lane, w] of T.muds) {
-    fquad(B.mud, s, lane, 0.035, w * 1.075, 2.75, PAL.mud);
-    fquad(B.mud, s - 1.35, lane - 0.7, 0.042, 1.65, 1.8, PAL.mudLight);
-    fquad(B.mud, s + 1.4, lane + 0.6, 0.042, 1.4, 1.55, '#3d2515');
-    for (const [os, ol, d] of [[-1.9, 1.2, 1.1], [1.8, -1.3, 0.9], [0.2, 1.5, 0.7]]) {
-      B.mud.add(G_SPHERE, scaleM(flatM(s + os, lane + ol, 0.16), d, d, d * 0.45), PAL.mudLight);
-    }
-    // a couple of glossy highlights
-    fquad(B.mud, s + 0.9, lane - 1.2, 0.048, 0.55, 0.9, '#7a5434');
-  }
-}
-
-// ------------------------------------------------------------------ golden idols
-export function buildIdols(scene) {
-  const ig = new GeoBuilder();
-  ig.add(G_BOX, scaleM(worldM(0, 0, 0), 1.15, 1.35, 0.65), PAL.gold);
-  ig.add(G_BOX, scaleM(worldM(0, -0.12, 0), 1.5, 0.2, 0.78), '#ffe66b');
-  ig.add(G_SPHERE, scaleM(worldM(0, 1.08, 0), 0.95, 0.95, 0.95), '#ffe66b');
-  ig.add(G_BOX, scaleM(worldM(0, 0.35, 0.34), 0.5, 0.3, 0.12), '#fff2a8');
-  const geo = ig.build();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.5, emissive: 0xffb81e, emissiveIntensity: 0.42 });
-  const glowMat = new THREE.SpriteMaterial({ map: TX.makeGlowTexture(), color: 0xffd23f, transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-  const P = {};
-  const idols = [];
-  T.idols.forEach(([s, lane], i) => {
-    pose(s, lane, 0, P);
-    const g = new THREE.Group();
-    g.position.set(P.x, P.y + 2.15, P.z);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.castShadow = true;
-    const sprite = new THREE.Sprite(glowMat);
-    sprite.scale.set(4.8, 4.8, 1);
-    g.add(mesh, sprite);
-    scene.add(g);
-    idols.push({ group: g, mesh, baseY: P.y + 2.15, phase: i * 0.9 });
-  });
-  return idols;
 }
 
 // ------------------------------------------------------------------ waterfall + cliff

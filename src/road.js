@@ -57,7 +57,7 @@ export function buildRoad(scene, B, mats, lib) {
   const chunkColor = (i) => ((Math.floor(i / 2) % 2) === 0 ? stone.light : stone.dark);
   const curbColor = (i) => ((Math.floor(i / 2) % 2) === 0 ? red : cream);
 
-  // Stone road deck: world-scaled UVs so the paver / puddle / roughness maps line up along the lap.
+  // Stone road deck: world-scaled UVs so the paver / puddle / roughness maps line up along the road.
   const roadUv = (i, side) => [side === 0 ? 0 : 3.0, (i * SP) / 8.0];
   const roadMat = dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.0, envMapIntensity: 1.15 }), lib.stone, { normalScale: 1.2, aoIntensity: 1.0 });
   const road = new THREE.Mesh(ribbonGeometry(stoneRanges, -12.3, 12.3, 0, 0, chunkColor, roadUv), roadMat);
@@ -99,30 +99,8 @@ export function buildRoad(scene, B, mats, lib) {
     scene.add(m);
   }
 
-  // Start / finish checker strip at s = 0
-  const startLine = new THREE.Mesh(
-    new THREE.PlaneGeometry(23.0, 2.25),
-    dress(new THREE.MeshStandardMaterial({ map: makeStartTexture(), roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), lib.stone, { detail: false, normalScale: 0.8 })
-  );
-  {
-    const m = scaleM(flatM(0, 0, 0.045), 1, 1, 1);
-    m.decompose(startLine.position, startLine.quaternion, startLine.scale);
-    startLine.receiveShadow = true;
-    scene.add(startLine);
-  }
-
-  // Grid boxes painted behind the line
-  const gridMat = new THREE.MeshBasicMaterial({ color: 0xf7f1df, transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  const gridGeo = new THREE.PlaneGeometry(4.3, 5.4);
-  for (let id = 0; id < 8; id++) {
-    const gp = [5, 7, 3, 1, 2, 4, 6, 8][id];
-    const row = Math.floor((gp - 1) / 2), col = (gp - 1) % 2;
-    const gd = -10 - row * 7.6, glane = col === 0 ? -3.2 : 3.2;
-    const box = new THREE.Mesh(gridGeo, gridMat);
-    scaleM(flatM(gd, glane, 0.04), 1, 1, 1).decompose(box.position, box.quaternion, box.scale);
-    box.renderOrder = 1;
-    scene.add(box);
-  }
+  // The old race grid, checkered line and countdown lamps are intentionally gone:
+  // this is a quiet scenic road now, not a start/finish straight.
 }
 
 // ------------------------------------------------------------------ start / finish gate
@@ -155,8 +133,8 @@ export function buildGate(scene, mats, lib) {
   gate.add(gGold.mesh(mats.goldMat));
   gate.add(gNeon.mesh(mats.neonMat, { cast: false, receive: false }));
 
-  // Banner: "JUNGLE RUSH / CANOPY CIRCUIT" on both faces
-  const bannerTex = TX.makeBannerTexture('JUNGLE RUSH', 'CANOPY CIRCUIT', { w: 1280, h: 166 });
+  // Banner: "JUNGLE RUSH / OPEN ROAD" on both faces
+  const bannerTex = TX.makeBannerTexture('JUNGLE RUSH', 'OPEN ROAD', { w: 1280, h: 166 });
   const bannerMat = dress(new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.9, envMapIntensity: 0.5 }), lib.detail, { detail: false, normalScale: 0.7 });
   const bannerGeo = new THREE.PlaneGeometry(25.4, 3.3);
   const front = new THREE.Mesh(bannerGeo, bannerMat);
@@ -165,41 +143,20 @@ export function buildGate(scene, mats, lib) {
   back.position.set(0, 11.85, -0.21); back.rotation.y = Math.PI;
   gate.add(front, back);
 
-  // Three start lamps + additive glow sprites
+  // Three warm expedition lanterns under the arch (always lit, purely decorative).
   const glowTex = TX.makeGlowTexture();
-  const lamps = [];
-  for (const lat of [-3.4, 0, 3.4]) {
-    const mat = new THREE.MeshStandardMaterial({ color: 0x26322c, roughness: 0.45, emissive: 0x000000, emissiveIntensity: 0 });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.775, 20, 14), mat);
-    bulb.position.set(lat, 15.55, 0);
+  for (const lat of [-9.6, 0, 9.6]) {
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffe2ae, roughness: 0.32, emissive: 0xff8c32, emissiveIntensity: 2.2 });
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.78, 20, 14), mat);
+    bulb.position.set(lat, 15.52, 0);
     gate.add(bulb);
-    const gMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xff3b30, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const gMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xffa34a, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
     const glow = new THREE.Sprite(gMat);
-    glow.position.set(lat, 15.55, 0.9); glow.scale.set(6.5, 6.5, 1);
+    glow.position.set(lat, 15.52, 0.9); glow.scale.set(5.4, 5.4, 1);
     gate.add(glow);
-    lamps.push({ mat, glowMat: gMat, bulb });
   }
 
-  const OFF = new THREE.Color(0x26322c);
-  const api = {
-    group: gate, lamps,
-    setLamps(redCount, green) {
-      for (let i = 0; i < lamps.length; i++) {
-        const L = lamps[i];
-        if (green) {
-          L.mat.color.set(0x6dff8a); L.mat.emissive.set(0x2bff62); L.mat.emissiveIntensity = 2.6;
-          L.glowMat.color.set(0x4dff7a); L.glowMat.opacity = 0.95;
-        } else if (i < redCount) {
-          L.mat.color.set(0xff4a3c); L.mat.emissive.set(0xff2a1a); L.mat.emissiveIntensity = 2.6;
-          L.glowMat.color.set(0xff3b30); L.glowMat.opacity = 0.9;
-        } else {
-          L.mat.color.copy(OFF); L.mat.emissive.set(0x000000); L.mat.emissiveIntensity = 0;
-          L.glowMat.opacity = 0;
-        }
-      }
-    },
-  };
-  return api;
+  return { group: gate };
 }
 
 // ------------------------------------------------------------------ canopy bridge

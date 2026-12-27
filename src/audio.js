@@ -1,4 +1,4 @@
-// Fully synthesised WebAudio: engine, boost rumble and every sound effect. No audio files.
+// Fully synthesised WebAudio: 4x4 engine, boost rumble and every sound effect. No audio files.
 export class GameAudio {
   constructor() {
     this.ctx = null; this.ready = false; this.muted = false;
@@ -24,14 +24,14 @@ export class GameAudio {
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     this.noiseBuf = buf;
 
-    // Engine: saw + square + triangle through a low-pass that opens with speed.
+    // Engine: a low V6-style drone (saw + square + triangle) through a low-pass that opens with revs.
     this.engGain = ctx.createGain(); this.engGain.gain.value = 0;
-    const lp = this.engLP = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380; lp.Q.value = 1.4;
-    const o1 = this.osc1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 50;
-    const o2 = this.osc2 = ctx.createOscillator(); o2.type = 'square'; o2.frequency.value = 75;
-    const g2 = this.osc2Gain = ctx.createGain(); g2.gain.value = 0.3;
-    const o3 = this.osc3 = ctx.createOscillator(); o3.type = 'triangle'; o3.frequency.value = 100;
-    const g3 = this.osc3Gain = ctx.createGain(); g3.gain.value = 0.35;
+    const lp = this.engLP = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 340; lp.Q.value = 1.4;
+    const o1 = this.osc1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 42;
+    const o2 = this.osc2 = ctx.createOscillator(); o2.type = 'square'; o2.frequency.value = 63;
+    const g2 = this.osc2Gain = ctx.createGain(); g2.gain.value = 0.28;
+    const o3 = this.osc3 = ctx.createOscillator(); o3.type = 'triangle'; o3.frequency.value = 84;
+    const g3 = this.osc3Gain = ctx.createGain(); g3.gain.value = 0.36;
     o1.connect(lp); o2.connect(g2); g2.connect(lp); o3.connect(g3); g3.connect(lp);
     lp.connect(this.engGain); this.engGain.connect(this.master);
     o1.start(); o2.start(); o3.start();
@@ -49,16 +49,17 @@ export class GameAudio {
     if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.6, this.ctx.currentTime, 0.03);
   }
 
+  // `speed` is world units per second (top speed is ~46, ~60 on boost).
   updateEngine(speed, active, boosting) {
     if (!this.ready) return;
     const t = this.ctx.currentTime;
-    const f = Math.min(1, Math.max(0, speed / 125));
-    const base = 44 + f * 108 + (boosting ? 20 : 0);
-    this.osc1.frequency.setTargetAtTime(base, t, 0.06);
-    this.osc2.frequency.setTargetAtTime(base * 1.5, t, 0.06);
-    this.osc3.frequency.setTargetAtTime(base * 2.0, t, 0.06);
-    this.engLP.frequency.setTargetAtTime(320 + f * 900 + (boosting ? 500 : 0), t, 0.08);
-    this.engGain.gain.setTargetAtTime(active ? 0.05 + f * 0.075 + (boosting ? 0.035 : 0) : 0, t, 0.08);
+    const f = Math.min(1, Math.max(0, speed / 62));
+    const base = 40 + f * 100 + (boosting ? 22 : 0);
+    this.osc1.frequency.setTargetAtTime(base, t, 0.07);
+    this.osc2.frequency.setTargetAtTime(base * 1.5, t, 0.07);
+    this.osc3.frequency.setTargetAtTime(base * 2.0, t, 0.07);
+    this.engLP.frequency.setTargetAtTime(300 + f * 860 + (boosting ? 480 : 0), t, 0.09);
+    this.engGain.gain.setTargetAtTime(active ? 0.055 + f * 0.075 + (boosting ? 0.035 : 0) : 0, t, 0.09);
     this.boostGain.gain.setTargetAtTime(active && boosting ? 0.09 : 0, t, 0.1);
     this.boostFilter.frequency.setTargetAtTime(700 + f * 1400, t, 0.1);
   }
@@ -94,11 +95,13 @@ export class GameAudio {
   }
 
   click() { this.tone(720, 0.06, { type: 'square', gain: 0.07 }); }
-  countBeep() { this.tone(440, 0.16, { type: 'square', gain: 0.14 }); this.tone(880, 0.12, { type: 'triangle', gain: 0.08 }); }
+
+  // Engine catch when the drive begins.
   goBeep() {
-    this.tone(880, 0.55, { type: 'square', gain: 0.16 });
-    this.tone(1320, 0.6, { type: 'triangle', gain: 0.13, when: 0.02 });
-    this.noise(0.5, { freq: 500, slide: 2600, gain: 0.1 });
+    this.tone(180, 0.5, { type: 'sawtooth', gain: 0.12, slide: 420 });
+    this.tone(660, 0.45, { type: 'square', gain: 0.12, when: 0.04 });
+    this.tone(990, 0.55, { type: 'triangle', gain: 0.11, when: 0.08 });
+    this.noise(0.5, { freq: 480, slide: 2600, gain: 0.1 });
   }
   pad() {
     this.noise(0.38, { freq: 650, slide: 2800, gain: 0.2, q: 0.8 });
@@ -112,22 +115,19 @@ export class GameAudio {
     this.tone(520, 0.24, { type: 'triangle', gain: 0.17, slide: 1150 });
     this.noise(0.22, { freq: 1600, gain: 0.12 });
   }
-  idol() {
-    this.tone(1319, 0.12, { type: 'triangle', gain: 0.15 });
-    this.tone(1760, 0.2, { type: 'triangle', gain: 0.13, when: 0.07 });
-    this.tone(2637, 0.24, { gain: 0.06, when: 0.12 });
+  // Bump against a tree, rock, bank or the edge of the map.
+  bump(impact = 8, soft = false) {
+    const k = Math.min(1, Math.max(0.25, impact / 22));
+    this.noise(soft ? 0.24 : 0.2, { type: 'lowpass', freq: soft ? 360 : 520, gain: 0.26 * k });
+    this.tone(soft ? 70 : 96, 0.2, { type: 'sine', gain: 0.2 * k, slide: 42 });
   }
-  mud() {
-    this.noise(0.34, { type: 'lowpass', freq: 420, gain: 0.34 });
-    this.tone(125, 0.28, { type: 'sine', gain: 0.2, slide: 55 });
+  // A newly discovered place: three rising marimba-ish notes.
+  discover() {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone(f, 0.3, { type: 'triangle', gain: 0.14, when: i * 0.085 }));
+    this.tone(1568, 0.45, { type: 'sine', gain: 0.06, when: 0.3 });
   }
-  lap() {
-    this.tone(880, 0.14, { type: 'square', gain: 0.11 });
-    this.tone(1175, 0.24, { type: 'square', gain: 0.11, when: 0.1 });
-  }
-  finish() {
-    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone(f, 0.3, { type: 'triangle', gain: 0.16, when: i * 0.115 }));
-    [1046.5, 1318.5, 1568].forEach((f) => this.tone(f, 0.8, { type: 'triangle', gain: 0.09, when: 0.5 }));
-    this.noise(0.7, { freq: 900, slide: 3600, gain: 0.1, when: 0.45 });
+  recover() {
+    this.tone(520, 0.14, { type: 'triangle', gain: 0.12 });
+    this.tone(780, 0.2, { type: 'triangle', gain: 0.12, when: 0.1 });
   }
 }
