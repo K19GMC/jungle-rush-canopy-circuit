@@ -12,7 +12,9 @@ A complete 3D kart racer that runs in the browser with no install and no build s
 
 ## Play
 
-Open the deployed site (see the repository's About link) and press **START RACE**.
+**Play now:** <https://jungle-rush-canopy-circuit-play-free-3d-kart-h6zjd9vrup.openbot.site> — press **START RACE**.
+
+The repository root is a zero-build static site. It is ready to import into Vercel as-is (see [Deploying](#deploying)); the play link above is a static mirror hosted on OpenBot Sites.
 
 - **3 laps** around a 966.71-stud circuit: start straight → boost zone → tiki turn → mud bog → temple twist → Canopy Bridge (s = 584–696) over the waterfall river → river rapids → lagoon bend → final sprint.
 - **8 karts**: you start in **P5** against 7 AI rivals with individual pace, line choice and nitro use.
@@ -81,6 +83,8 @@ vercel deploy --prod
 ```
 
 or import the GitHub repository into Vercel with the **Other** framework preset, no build command and the root directory left at `.`.
+
+The live mirror was produced from the same source with `esbuild src/main.js --bundle --format=esm --external=three --minify` and a copy of `index.html` pointing at the bundle (six static files in total); the Vercel target needs none of that and serves the ES modules directly.
 
 ## Project layout
 
