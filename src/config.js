@@ -13,10 +13,19 @@ export const CFG = {
   boostMultiplier: 1.34,
   boostDuration: 1.7,
   padBoostDuration: 1.55,
-  driftBoostDuration: 1.0,
   boostCost: 35,
   idolBoost: 12,
-  driftThreshold: 0.35,
+  // Emergency brake: hold at speed to lock the rear wheels. Steering bites harder, speed is
+  // scrubbed, and a slide held for ebrakeThreshold seconds fires a slingshot launch on release.
+  ebrakeBoostDuration: 1.0,
+  ebrakeThreshold: 0.35,
+  ebrakeMaxCharge: 2.0,
+  ebrakeMinSpeed: 22,        // below this the e-brake is just a normal stop
+  ebrakeLaunchMinSpeed: 30,  // no slingshot if you have nearly stopped
+  ebrakeDecel: 26,           // extra studs/s² lost while the rear wheels are locked
+  ebrakeSteer: 1.6,          // steering bite multiplier while sliding
+  ebrakeMeterRate: 8,        // nitro meter % banked per second of sliding
+  ebrakeMaxSpeedScale: 0.96,
   speedDisplay: 1.6, // HUD km/h per stud/s
 
   countdownDuration: 3.6,
@@ -30,6 +39,22 @@ export const CFG = {
   rosterNames: ['Ranger', 'Mango', 'Ziggy', 'Tango', 'Biscuit', 'Pip', 'Kiwi', 'Sprout'],
   aiSkills: [89.2, 90.3, 88.8, 91.2, 87.8, 89.8, 88.2, 87.2],
   gridSlot: [5, 7, 3, 1, 2, 4, 6, 8],
+};
+
+// Golden-hour lighting rig shared by the sky, environment map, water and height fog.
+export const LIGHTING = {
+  sunDir: [0.62, 0.30, 0.42], // low sun ahead-right of the start straight (~17 degrees elevation)
+  sunColor: 0xffb26a,
+  sunIntensity: 3.3,
+  hemiSky: 0x9ec6ff,
+  hemiGround: 0x3b4a24,
+  hemiIntensity: 0.85,
+  fillColor: 0x86b4ff,
+  fillIntensity: 0.38,
+  fogColor: 0xedb887,
+  fogDensity: 0.00155,
+  mistColor: 0xffd6a8,
+  exposure: 1.0,
 };
 
 // Palette shared with the app, poster and Roblox place.

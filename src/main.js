@@ -1,6 +1,6 @@
 // Jungle Rush: Canopy Circuit — browser entry point: boot, game loop, cameras, events, UI wiring.
 import * as THREE from 'three';
-import { CFG } from './config.js';
+import { CFG, LIGHTING } from './config.js';
 import { TRACK as T, pose, wrapS } from './track.js';
 import { clamp } from './geo.js';
 import { buildWorld } from './world.js';
@@ -12,9 +12,25 @@ import { HUD, fmtTime } from './hud.js';
 import { CameraRig } from './camera.js';
 import { Race } from './game.js';
 import { makeFlameTexture, makeGlowTexture } from './textures.js';
+import { installHeightMist } from './atmosphere.js';
+import { PostFX } from './post.js';
 
 const $ = (id) => document.getElementById(id);
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+// Quality tier: ?quality=high|low|off overrides; phones / small screens / low-memory devices get 'low'.
+function detectQuality() {
+  try {
+    const q = new URLSearchParams(location.search).get('quality');
+    if (q === 'high' || q === 'low' || q === 'off') return q;
+  } catch (err) { /* ignore */ }
+  const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const small = Math.min(window.innerWidth, window.innerHeight) < 600
+    || (screen && Math.min(screen.width, screen.height) < 600);
+  const mem = navigator.deviceMemory || 8;
+  const cores = navigator.hardwareConcurrency || 8;
+  return (coarse || small || mem <= 4 || cores <= 4) ? 'low' : 'high';
+}
 
 async function boot() {
   const loaderSub = $('loaderSub');
@@ -33,11 +49,13 @@ async function boot() {
     if (loaderSub) loaderSub.textContent = 'This browser could not start WebGL, which the 3D circuit needs. Try a recent Chrome, Edge, Firefox or Safari with hardware acceleration enabled.';
     return;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const quality = detectQuality();
+  const dprCap = quality === 'low' ? 1.5 : 2;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = LIGHTING.exposure;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   // The sun never moves, so the shadow atlas is refreshed every other frame (plenty for moving karts)
@@ -55,7 +73,7 @@ async function boot() {
   // ---------------------------------------------------------------- build the world
   if (loaderSub) loaderSub.textContent = 'Raising the jungle canopy…';
   await nextFrame();
-  const world = buildWorld(scene, renderer);
+  const world = buildWorld(scene, renderer, { quality });
   mark('world');
 
   if (loaderSub) loaderSub.textContent = 'Rolling eight karts onto the grid…';
@@ -68,10 +86,20 @@ async function boot() {
     scene.add(k.group);
     return k;
   });
+  // Mist patch also covers the kart materials created just above.
+  installHeightMist(scene, quality === 'low' ? { strength: 0.36 } : undefined);
   const sparks = new Particles(scene, 900, THREE.AdditiveBlending);
   const dirt = new Particles(scene, 260, THREE.NormalBlending);
+  const smoke = new Particles(scene, 320, THREE.NormalBlending);
   const cameraRig = new CameraRig(camera);
   mark('karts');
+
+  // ---------------------------------------------------------------- post-processing + planar water reflection
+  if (world.water.usePlanar) renderer.clippingPlanes = [world.water.clipPlane];
+  const post = new PostFX(renderer, { quality });
+  post.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
+  world.water.setSize(window.innerWidth, window.innerHeight);
+  mark('post');
 
   // ---------------------------------------------------------------- state
   let time = 0;
@@ -234,12 +262,30 @@ async function boot() {
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth, h = window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    post.setSize(w, h, renderer.getPixelRatio());
+    world.water.setSize(w, h);
     renderer.shadowMap.needsUpdate = true;
   });
+
+  // Smoothed speed / boost factors drive the radial speed blur and edge fringe.
+  let fxSpeed = 0, fxBoost = 0;
+  function renderFrame(dt = 0.016) {
+    const h = race.human();
+    const racing = race.state === 'racing';
+    const ts = racing ? Math.min(1.25, Math.max(0, (h.speed - 18) / (CFG.playerMaxSpeed - 18))) : 0;
+    const tb = racing && h.boostTimer > 0.05 ? 1 : 0;
+    const k = Math.min(1, dt * 5.5);
+    fxSpeed += (ts - fxSpeed) * k;
+    fxBoost += (tb - fxBoost) * k;
+    post.render(scene, camera, {
+      speed: fxSpeed, boost: fxBoost, time,
+      before: world.water.usePlanar ? () => world.water.renderReflection(renderer, scene, camera) : null,
+    });
+  }
 
   // ---------------------------------------------------------------- particle effects
   const _EP = {};
@@ -249,7 +295,7 @@ async function boot() {
     const n = human ? 30 : 7;
     pose(wrapS(r.d), r.lane, 1.2, _EP);
     const colors = source === 'pad' ? ['#ffd23f', '#4ce4e0', '#fff2b0']
-      : source === 'drift' ? ['#c6f04a', '#4ce4e0', '#f7f1df']
+      : source === 'ebrake' ? ['#c6f04a', '#4ce4e0', '#f7f1df']
         : source === 'nitro' ? ['#ffd23f', '#ff8a3c', '#fff2b0']
           : ['#ffb040', '#ff7a2a'];
     for (let i = 0; i < n; i++) {
@@ -315,22 +361,32 @@ async function boot() {
   }
 
   function updateEffects(dt) {
-    // Continuous trails from the player's kart while drifting, boosting or ploughing through mud.
+    // Continuous trails from the player's kart while sliding on the e-brake, boosting or ploughing through mud.
     if (race.state === 'racing' && !paused) {
       emitAcc += dt;
       if (emitAcc >= 0.028) {
         emitAcc = 0;
         const h = race.human();
         pose(wrapS(h.d), h.lane, 1.15, _EP);
-        const dir = h.driftActive ? (h.driftDir || 1) : 0;
+        const dir = h.ebrakeActive ? (h.ebrakeDir || 1) : 0;
         if (dir !== 0) {
+          const hot = h.ebrakeCharge >= CFG.ebrakeThreshold;
           for (let k = 0; k < 2; k++) {
-            const s = (k === 0 ? -1 : 1) * 2.0 * dir;
-            const hot = h.driftCharge >= CFG.driftThreshold;
+            const s = (k === 0 ? -1 : 1) * 2.0;
+            // tyre smoke from both locked rear wheels
+            smoke.spawn(
+              _EP.x - _EP.fx * 1.9 + _EP.rx * s, _EP.y - 0.3, _EP.z - _EP.fz * 1.9 + _EP.rz * s,
+              -_EP.fx * (2 + Math.random() * 3) + _EP.rx * s * 0.9 + (Math.random() - 0.5) * 1.6, 1.2 + Math.random() * 2.2,
+              -_EP.fz * (2 + Math.random() * 3) + _EP.rz * s * 0.9 + (Math.random() - 0.5) * 1.6,
+              0.5 + Math.random() * 0.45, 0.7 + Math.random() * 0.6, hot ? '#f2efe2' : '#c9c6ba',
+              { gravity: 1.6, drag: 1.6, alpha: 0.5, grow: 0.9 }
+            );
+            // rim-light sparks kicked up on the loaded side
+            if (k === (dir > 0 ? 0 : 1)) continue;
             sparks.spawn(
-              _EP.x - _EP.fx * 1.6 + _EP.rx * s, _EP.y - 0.35, _EP.z - _EP.fz * 1.6 + _EP.rz * s,
+              _EP.x - _EP.fx * 1.6 + _EP.rx * s * dir, _EP.y - 0.42, _EP.z - _EP.fz * 1.6 + _EP.rz * s * dir,
               -_EP.fx * (3 + Math.random() * 3) + _EP.rx * s * 1.6, 1.5 + Math.random() * 2.5, -_EP.fz * (3 + Math.random() * 3) + _EP.rz * s * 1.6,
-              0.24 + Math.random() * 0.2, 0.28 + Math.random() * 0.28, hot ? '#c6f04a' : '#4ce4e0',
+              0.24 + Math.random() * 0.2, 0.28 + Math.random() * 0.28, hot ? '#ffe27a' : '#ffb45a',
               { gravity: 2, drag: 1.5, alpha: 0.85, grow: 0.25 }
             );
           }
@@ -360,6 +416,7 @@ async function boot() {
     }
     sparks.update(dt);
     dirt.update(dt);
+    smoke.update(dt);
   }
 
   // ---------------------------------------------------------------- race events → HUD, audio, effects
@@ -388,7 +445,7 @@ async function boot() {
         if (r) emitBoost(r, ev.source);
         if (ev.racerId === 1) {
           if (ev.source === 'pad') { audio.pad(); hud.toast('BOOST PAD!', 'cyan'); }
-          else if (ev.source === 'drift') { audio.driftBoost(); hud.toast('DRIFT BOOST!', 'lime'); }
+          else if (ev.source === 'ebrake') { audio.driftBoost(); hud.toast('E-BRAKE LAUNCH!', 'lime'); }
           else if (ev.source === 'nitro') { audio.nitro(); hud.toast('NITRO!', 'gold'); }
         }
         break;
@@ -442,7 +499,7 @@ async function boot() {
   updateKarts(karts, race, 0, 0.016);
   world.update(0, 0, race);
   cameraRig.update(0.016, 0, race);
-  renderer.render(scene, camera);
+  renderFrame(0.016);
   mark('firstRender');
 
   // ---------------------------------------------------------------- main loop
@@ -463,7 +520,7 @@ async function boot() {
       if (race.state === 'countdown' || race.state === 'racing') {
         race.input.throttle = inp.throttle;
         race.input.steer = inp.steer;
-        race.input.drift = inp.drift;
+        race.input.ebrake = inp.ebrake;
         race.input.boost = inp.boost;
       }
       race.step(dt);
@@ -507,7 +564,7 @@ async function boot() {
     }
 
     if (!paused && (frameNo & 1)) renderer.shadowMap.needsUpdate = true;
-    renderer.render(scene, camera);
+    renderFrame(rawDt);
   }
 
   // First frame, then lift the loading card.
@@ -519,7 +576,7 @@ async function boot() {
   hud.hideLoading();
 
   // Handy for debugging and automated smoke tests (not used by gameplay).
-  window.__jungleRush = { race, world, karts, cameraRig, hud, input, audio, renderer, scene, camera, startRace, timings, track: T, wrapS, get paused() { return paused; } };
+  window.__jungleRush = { race, world, karts, cameraRig, hud, input, audio, renderer, scene, camera, post, quality, startRace, timings, track: T, wrapS, get paused() { return paused; } };
 }
 
 boot().catch((err) => {

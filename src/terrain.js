@@ -1,6 +1,7 @@
 // Terrain, sky, lights and water for the Canopy Circuit.
 import * as THREE from 'three';
-import { PAL } from './config.js';
+import { PAL, LIGHTING } from './config.js';
+import { getSurfaceLibrary, dress } from './materials.js';
 import { TRACK as T, nearestTrack, fbm, noise2, mulberry32 } from './track.js';
 import { clamp, lerp, smoothstep } from './geo.js';
 import { makeCloudTexture, makeGlowTexture } from './textures.js';
@@ -59,76 +60,107 @@ export function heightAt(x, z) {
 
 // ------------------------------------------------------------------ sky + lights
 export function buildSky(scene, renderer) {
-  const sunDir = new THREE.Vector3(0.46, 0.7, 0.55).normalize();
-  scene.fog = new THREE.Fog(0xbfe7d8, 200, 660);
-  scene.background = new THREE.Color(0xbfe7d8);
+  const sunDir = new THREE.Vector3().fromArray(LIGHTING.sunDir).normalize();
+  scene.fog = new THREE.FogExp2(LIGHTING.fogColor, LIGHTING.fogDensity);
+  scene.background = new THREE.Color(LIGHTING.fogColor);
 
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
-      uTop: { value: new THREE.Color('#2a86d6') },
-      uMid: { value: new THREE.Color('#8fd3f0') },
-      uHorizon: { value: new THREE.Color('#d9f4e2') },
+      uTop: { value: new THREE.Color('#1f4f8c') },
+      uMid: { value: new THREE.Color('#6ea6cf') },
+      uHorizon: { value: new THREE.Color('#ffb56b') },
       uSun: { value: sunDir.clone() },
+      uTime: { value: 0 },
     },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: [
-      'uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSun; varying vec3 vDir;',
+      'uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSun; uniform float uTime; varying vec3 vDir;',
+      'float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+      'float noise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);',
+      '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }',
+      'float fbm(vec2 p){ float a = 0.5; float s = 0.0; for (int i = 0; i < 4; i++) { s += a * noise(p); p *= 2.03; a *= 0.5; } return s; }',
       'void main(){',
       '  vec3 d = normalize(vDir); float h = d.y;',
-      '  vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.16, h));',
-      '  col = mix(col, uTop, smoothstep(0.1, 0.62, h));',
       '  float sd = max(dot(d, normalize(uSun)), 0.0);',
-      '  col += vec3(1.0, 0.88, 0.62) * pow(sd, 260.0) * 2.0;',
-      '  col += vec3(1.0, 0.8, 0.5) * pow(sd, 10.0) * 0.22;',
-      '  col = mix(col, uHorizon * 0.92, smoothstep(0.0, -0.25, h));',
+      // dusk-blue zenith fading into a warm, sun-lit horizon band
+      '  vec3 col = mix(uHorizon, uMid, smoothstep(-0.02, 0.20, h));',
+      '  col = mix(col, uTop, smoothstep(0.14, 0.72, h));',
+      '  col += vec3(1.0, 0.46, 0.20) * (1.0 - smoothstep(0.0, 0.26, h)) * (0.28 + 0.55 * pow(sd, 2.0));',
+      // wispy high clouds, lit peach and gold on the sun side
+      '  vec2 cp = d.xz / max(h + 0.16, 0.06) * 0.55;',
+      '  float cl = fbm(cp * 0.9 + vec2(uTime * 0.006, 3.7));',
+      '  float cl2 = fbm(cp * 2.1 - vec2(uTime * 0.004, 1.3));',
+      '  float cm = smoothstep(0.46, 0.78, cl * 0.72 + cl2 * 0.34) * smoothstep(0.015, 0.12, h) * (1.0 - smoothstep(0.42, 0.85, h));',
+      '  vec3 cloudCol = mix(vec3(0.32, 0.30, 0.42), vec3(1.9, 1.05, 0.58), pow(sd, 2.6));',
+      '  cloudCol = mix(cloudCol, vec3(2.4, 1.35, 0.72), pow(sd, 9.0) * 0.8);',
+      '  col = mix(col, cloudCol, cm * 0.8);',
+      // low sun disc and layered bloom-friendly glow
+      '  col += vec3(1.0, 0.58, 0.26) * (pow(sd, 2400.0) * 26.0 + pow(sd, 220.0) * 2.4 + pow(sd, 22.0) * 0.55 + pow(sd, 4.0) * 0.16);',
+      '  col = mix(col, uHorizon * 0.92, smoothstep(0.0, -0.22, h));',
       '  gl_FragColor = vec4(col, 1.0);',
       '}',
     ].join('\n'),
   });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 18), skyMat);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(1400, 40, 22), skyMat);
   sky.frustumCulled = false;
+  sky.renderOrder = -10;
   scene.add(sky);
 
-  const hemi = new THREE.HemisphereLight(0xd4ecff, 0x2c4a30, 1.05);
+  // Golden-hour key light, cool sky fill and hemisphere bounce.
+  const hemi = new THREE.HemisphereLight(LIGHTING.hemiSky, LIGHTING.hemiGround, LIGHTING.hemiIntensity);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff0d2, 2.5);
+  const sun = new THREE.DirectionalLight(LIGHTING.sunColor, LIGHTING.sunIntensity);
   sun.position.copy(sunDir).multiplyScalar(330).add(new THREE.Vector3(-10, 0, 0));
   sun.target.position.set(-10, 0, 0);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  const maxTex = renderer && renderer.capabilities ? renderer.capabilities.maxTextureSize : 2048;
+  const shadowSize = maxTex >= 4096 ? 2048 : 1024;
+  sun.shadow.mapSize.set(shadowSize, shadowSize);
   const sc = sun.shadow.camera;
-  sc.left = -215; sc.right = 215; sc.top = 215; sc.bottom = -215; sc.near = 30; sc.far = 720;
-  sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.7;
+  sc.left = -220; sc.right = 220; sc.top = 220; sc.bottom = -220; sc.near = 30; sc.far = 760;
+  sun.shadow.bias = -0.00045;
+  sun.shadow.normalBias = 0.65;
+  sun.shadow.radius = 3.2;
   scene.add(sun);
   scene.add(sun.target);
 
-  // Chunky cartoon clouds drifting around the horizon.
+  const fill = new THREE.DirectionalLight(LIGHTING.fillColor, LIGHTING.fillIntensity);
+  fill.position.set(-sunDir.x * 200, 120, -sunDir.z * 200);
+  scene.add(fill);
+
+  // Warm sprite clouds for depth + parallax in front of the shader sky.
   const cloudTex = makeCloudTexture();
   const clouds = [];
   const rng = mulberry32(4242);
-  for (let i = 0; i < 16; i++) {
-    const mat = new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.82, depthWrite: false, fog: false });
+  const tints = ['#ffd9b0', '#ffbe93', '#ffad9e', '#ffe4c4'];
+  for (let i = 0; i < 14; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: cloudTex, color: tints[i % tints.length], transparent: true, opacity: 0.5,
+      depthWrite: false, fog: false, blending: THREE.NormalBlending,
+    });
     const sp = new THREE.Sprite(mat);
-    const ang = (i / 16) * Math.PI * 2 + rng() * 0.35;
-    const rad = 430 + rng() * 190;
-    const w = 110 + rng() * 110;
-    sp.scale.set(w, w * 0.46, 1);
-    sp.position.set(-10 + Math.cos(ang) * rad, 120 + rng() * 100, 0 + Math.sin(ang) * rad);
-    sp.userData = { ang, rad, speed: 0.004 + rng() * 0.004, y: sp.position.y };
+    const ang = (i / 14) * Math.PI * 2 + rng() * 0.35;
+    const rad = 560 + rng() * 240;
+    const w = 170 + rng() * 150;
+    sp.scale.set(w, w * 0.42, 1);
+    sp.position.set(-10 + Math.cos(ang) * rad, 105 + rng() * 150, 0 + Math.sin(ang) * rad);
+    sp.userData = { ang, rad, speed: 0.003 + rng() * 0.003, y: sp.position.y };
     clouds.push(sp);
     scene.add(sp);
   }
-  // Warm sun glow sprite
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlowTexture(), color: 0xfff2c0, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-  glow.position.copy(sunDir).multiplyScalar(880);
-  glow.scale.set(260, 260, 1);
+  // HDR sun bloom sprite (feeds the selective bloom pass)
+  const glowMat = new THREE.SpriteMaterial({ map: makeGlowTexture(), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  glowMat.color.setRGB(2.6, 1.45, 0.65);
+  const glow = new THREE.Sprite(glowMat);
+  glow.position.copy(sunDir).multiplyScalar(1180);
+  glow.scale.set(420, 420, 1);
   scene.add(glow);
 
   return {
-    sun, hemi, clouds,
-    update(dt) {
+    sun, hemi, fill, clouds, sunDir, sky, skyMat,
+    update(dt, time = 0) {
+      skyMat.uniforms.uTime.value = time;
       for (const c of clouds) {
         const u = c.userData; u.ang += u.speed * dt;
         c.position.x = -10 + Math.cos(u.ang) * u.rad;
@@ -139,13 +171,14 @@ export function buildSky(scene, renderer) {
 }
 
 // ------------------------------------------------------------------ terrain mesh
-export function buildTerrain(scene) {
+export function buildTerrain(scene, lib = getSurfaceLibrary(null)) {
   const { X0, X1, Z0, Z1, CELL } = WORLD;
   const cols = Math.round((X1 - X0) / CELL) + 1;
   const rows = Math.round((Z1 - Z0) / CELL) + 1;
   const count = cols * rows;
   const pos = new Float32Array(count * 3);
   const col = new Float32Array(count * 3);
+  const uv = new Float32Array(count * 2);
   const heights = new Float32Array(count);
   const dists = new Float32Array(count);
   const edges = new Float32Array(count);
@@ -157,6 +190,7 @@ export function buildTerrain(scene) {
       const i = iz * cols + ix;
       heights[i] = heightAt(x, z);
       pos[i * 3] = x; pos[i * 3 + 1] = heights[i]; pos[i * 3 + 2] = z;
+      uv[i * 2] = x / 23; uv[i * 2 + 1] = z / 23;
       dists[i] = nearestTrack(x, z, _near).dist;
       edges[i] = waterEdge(x, z);
     }
@@ -210,10 +244,11 @@ export function buildTerrain(scene) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.0 });
+  const mat = dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.0 }), lib.ground, { normalScale: 1.15, aoIntensity: 0.9 });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.castShadow = false;
@@ -238,55 +273,108 @@ function riverSamples() {
   return out;
 }
 
-export function buildWater(scene) {
+export function buildWater(scene, { lib = null, envMap = null, quality = 'high' } = {}) {
+  const usePlanar = quality !== 'low';
+  const sunDir = new THREE.Vector3().fromArray(LIGHTING.sunDir).normalize();
+  const reflectRT = usePlanar
+    ? new THREE.WebGLRenderTarget(640, 360, {
+      type: THREE.HalfFloatType, depthBuffer: true, generateMipmaps: false,
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    })
+    : null;
+  const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6);
+  const texMatrix = new THREE.Matrix4();
+  const virtualCam = new THREE.PerspectiveCamera();
+  const _fwd = new THREE.Vector3(), _tgt = new THREE.Vector3(), _up = new THREE.Vector3();
+
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true,
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.fog,
       {
         uTime: { value: 0 },
-        uDeep: { value: new THREE.Color('#1580a8') },
-        uLight: { value: new THREE.Color('#63d9e6') },
-        uShallow: { value: new THREE.Color('#a9f1ec') },
-        uSun: { value: new THREE.Vector3(0.46, 0.7, 0.55).normalize() },
+        uDeep: { value: new THREE.Color('#0a465e') },
+        uLight: { value: new THREE.Color('#25879b') },
+        uShallow: { value: new THREE.Color('#ffb877') },
+        uSunDir: { value: sunDir.clone() },
+        uSunColor: { value: new THREE.Color(1.9, 1.18, 0.62) },
+        uSkyTop: { value: new THREE.Color('#1f4f8c') },
+        uSkyHorizon: { value: new THREE.Color('#ffb56b') },
+        uMistColor: { value: new THREE.Color(LIGHTING.mistColor) },
+        uReflect: { value: null },
+        uReflectOn: { value: 0 },
+        uReflectStrength: { value: 0.86 },
+        uTexMatrix: { value: new THREE.Matrix4() },
       },
     ]),
     vertexShader: [
+      'uniform mat4 uTexMatrix;',
       'varying vec3 vWorld;',
+      'varying vec4 vReflect;',
       '#include <fog_pars_vertex>',
       'void main(){',
       '  vec4 wp = modelMatrix * vec4(position, 1.0);',
       '  vWorld = wp.xyz;',
+      '  vReflect = uTexMatrix * wp;',
       '  vec4 mvPosition = viewMatrix * wp;',
       '  gl_Position = projectionMatrix * mvPosition;',
       '  #include <fog_vertex>',
       '}',
     ].join('\n'),
     fragmentShader: [
-      'uniform float uTime; uniform vec3 uDeep; uniform vec3 uLight; uniform vec3 uShallow; uniform vec3 uSun;',
-      'varying vec3 vWorld;',
+      'uniform float uTime; uniform vec3 uDeep; uniform vec3 uLight; uniform vec3 uShallow;',
+      'uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uSkyTop; uniform vec3 uSkyHorizon; uniform vec3 uMistColor;',
+      'uniform sampler2D uReflect; uniform float uReflectOn; uniform float uReflectStrength;',
+      'varying vec3 vWorld; varying vec4 vReflect;',
       '#include <fog_pars_fragment>',
       'void main(){',
-      '  vec2 p = vWorld.xz;',
-      '  float t = uTime;',
-      '  float w1 = sin(p.x * 0.31 + t * 1.25 + sin(p.y * 0.12) * 1.4);',
-      '  float w2 = sin(p.y * 0.39 - t * 1.05 + sin(p.x * 0.09 + 1.7) * 1.6);',
-      '  float w3 = sin((p.x + p.y) * 0.72 + t * 2.0);',
-      '  float w4 = sin((p.x - p.y * 0.6) * 1.25 - t * 2.6);',
-      '  float k = w1 * 0.32 + w2 * 0.32 + w3 * 0.2 + w4 * 0.1;',
-      '  vec3 col = mix(uDeep, uLight, smoothstep(-0.65, 0.75, k));',
-      '  col = mix(col, uShallow, smoothstep(0.35, 0.95, k) * 0.45);',
-      '  float sp = pow(max(0.0, sin(p.x * 2.4 + t * 3.4) * sin(p.y * 2.9 - t * 2.9)), 10.0);',
-      '  col += vec3(1.0, 0.97, 0.86) * sp * 0.9;',
+      '  vec2 p = vWorld.xz; float t = uTime;',
+      // analytic wave train normals (cheap, no texture fetch): swell + wind chop + fine ripples
+      '  float a1 = p.x * 0.23 + p.y * 0.11 + t * 1.1;',
+      '  float a2 = p.x * 0.16 - p.y * 0.29 - t * 0.9;',
+      '  float a3 = p.x * 0.61 + p.y * 0.43 + t * 2.0;',
+      '  float a4 = p.x * 0.95 - p.y * 0.81 - t * 2.7;',
+      '  float a5 = p.x * 2.3 + p.y * 1.7 + t * 3.9;',
+      '  vec2 grad = vec2(0.23, 0.11) * cos(a1) * 0.55',
+      '            + vec2(0.16, -0.29) * cos(a2) * 0.5',
+      '            + vec2(0.61, 0.43) * cos(a3) * 0.2',
+      '            + vec2(0.95, -0.81) * cos(a4) * 0.1',
+      '            + vec2(2.3, 1.7) * cos(a5) * 0.035;',
+      '  vec3 N = normalize(vec3(-grad.x * 0.55, 1.0, -grad.y * 0.55));',
       '  vec3 V = normalize(cameraPosition - vWorld);',
-      '  float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.0);',
-      '  col = mix(col, vec3(0.80, 0.95, 0.98), fres * 0.35);',
-      '  float alpha = mix(0.86, 0.97, fres);',
+      '  float ndv = max(dot(N, V), 0.0);',
+      '  float fres = 0.025 + 0.975 * pow(1.0 - ndv, 5.0);',
+      '  vec3 R = reflect(-V, N);',
+      '  vec3 skyRefl = mix(uSkyHorizon, uSkyTop, smoothstep(0.0, 0.55, R.y));',
+      '  float sdot = max(dot(R, normalize(uSunDir)), 0.0);',
+      '  skyRefl += uSunColor * (pow(sdot, 220.0) * 7.0 + pow(sdot, 18.0) * 0.45);',
+      '  vec3 refl = skyRefl;',
+      '  if (uReflectOn > 0.5) {',
+      '    vec2 ruv = vReflect.xy / max(vReflect.w, 0.0001);',
+      '    ruv += N.xz * 0.045;',
+      '    ruv = clamp(ruv, vec2(0.002), vec2(0.998));',
+      '    vec3 planar = texture2D(uReflect, ruv).rgb;',
+      '    refl = mix(skyRefl, planar, uReflectStrength);',
+      '  }',
+      '  float crest = smoothstep(-0.1, 0.75, sin(a1) * 0.45 + sin(a2) * 0.35 + sin(a3) * 0.25);',
+      '  vec3 body = mix(uDeep, uLight, crest);',
+      '  body = mix(body, uShallow, pow(1.0 - ndv, 2.0) * 0.22);',
+      '  vec3 col = mix(body, refl, clamp(fres * 1.1 + 0.08, 0.0, 0.94));',
+      '  vec3 H = normalize(V + normalize(uSunDir));',
+      '  col += uSunColor * pow(max(dot(N, H), 0.0), 520.0) * 6.0;',
+      '  col += uSunColor * pow(max(dot(N, H), 0.0), 60.0) * 0.2;',
+      '  float alpha = mix(0.84, 0.985, fres);',
       '  gl_FragColor = vec4(col, alpha);',
       '  #include <fog_fragment>',
+      '  float mistAmt = clamp((1.0 - exp(-vFogDepth * 0.012)) * 0.5, 0.0, 0.55);',
+      '  gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, mistAmt);',
       '}',
     ].join('\n'),
   });
+  if (usePlanar) {
+    mat.uniforms.uReflect.value = reflectRT.texture;
+    mat.uniforms.uReflectOn.value = 1;
+  }
 
   const group = new THREE.Group();
   // River ribbon
@@ -322,8 +410,9 @@ export function buildWater(scene) {
 
   // Lily pads + lotus flowers on the lagoon
   const lilyGeo = new THREE.CircleGeometry(1, 14, 0.3, Math.PI * 2 - 0.6);
-  const lilyMat = new THREE.MeshStandardMaterial({ color: PAL.leafMid, roughness: 0.7, side: THREE.DoubleSide });
-  const lotusMat = new THREE.MeshStandardMaterial({ color: 0xff8fb5, roughness: 0.6, emissive: 0x4a1a28, emissiveIntensity: 0.35 });
+  const lilyMat = new THREE.MeshStandardMaterial({ color: PAL.leafMid, roughness: 0.62, side: THREE.DoubleSide, envMapIntensity: 0.6 });
+  if (lib) dress(lilyMat, lib.detail, { detail: false, normalScale: 0.6 });
+  const lotusMat = new THREE.MeshStandardMaterial({ color: 0xff8fb5, roughness: 0.55, emissive: 0x4a1a28, emissiveIntensity: 0.35 });
   const lotusGeo = new THREE.SphereGeometry(0.42, 8, 6);
   for (const [lx, lz, d] of [[4, 48, 3.0], [10, 53, 2.2], [36, 26, 3.2], [41, 48, 2.4], [-30, -12, 2.6], [28, 52, 2.0], [-14, 54, 2.6], [50, 36, 2.2]]) {
     const pad = new THREE.Mesh(lilyGeo, lilyMat);
@@ -334,5 +423,45 @@ export function buildWater(scene) {
     group.add(lotus);
   }
 
-  return { group, mat, update(time) { mat.uniforms.uTime.value = time; } };
+  function setSize(w, h) {
+    if (!reflectRT) return;
+    const rw = Math.min(1024, Math.max(256, Math.floor(w * 0.45)));
+    const rh = Math.min(576, Math.max(144, Math.floor(h * 0.45)));
+    reflectRT.setSize(rw, rh);
+  }
+
+  // Pass 3: planar reflection – mirrors the camera under the water plane into a half-res HDR target.
+  function renderReflection(renderer, scn, camera) {
+    if (!usePlanar || !reflectRT) return;
+    camera.updateMatrixWorld();
+    const p = camera.position;
+    virtualCam.position.set(p.x, 2 * WATER_Y - p.y, p.z);
+    _fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    _tgt.set(p.x + _fwd.x, 2 * WATER_Y - (p.y + _fwd.y), p.z + _fwd.z);
+    _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    _up.y = -_up.y;
+    virtualCam.up.copy(_up);
+    virtualCam.lookAt(_tgt);
+    virtualCam.fov = camera.fov; virtualCam.aspect = camera.aspect; virtualCam.near = camera.near; virtualCam.far = camera.far;
+    virtualCam.updateProjectionMatrix();
+    virtualCam.updateMatrixWorld();
+    texMatrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+      .multiply(virtualCam.projectionMatrix).multiply(virtualCam.matrixWorldInverse);
+    mat.uniforms.uTexMatrix.value.copy(texMatrix);
+
+    const prevRT = renderer.getRenderTarget();
+    group.visible = false;
+    clipPlane.constant = -(WATER_Y + 0.08);
+    renderer.setRenderTarget(reflectRT);
+    renderer.clear();
+    renderer.render(scn, virtualCam);
+    renderer.setRenderTarget(prevRT);
+    clipPlane.constant = 1e6;
+    group.visible = true;
+  }
+
+  return {
+    group, mat, reflectRT, clipPlane, usePlanar, renderReflection, setSize,
+    update(time) { mat.uniforms.uTime.value = time; },
+  };
 }

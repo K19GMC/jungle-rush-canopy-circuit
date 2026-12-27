@@ -7,36 +7,46 @@ import { buildRoad, buildGate, buildBridge } from './road.js';
 import { buildSigns, buildPads, buildMuds, buildIdols, buildWaterfall } from './props.js';
 import { buildTemple, buildTiki, buildCamp } from './landmarks.js';
 import { buildVegetation } from './vegetation.js';
+import { getSurfaceLibrary, dress, buildEnvironmentMap } from './materials.js';
+import { installHeightMist } from './atmosphere.js';
 
 export { heightAt, WATER_Y };
 
-export function buildWorld(scene, renderer) {
-  // Sky, sun, clouds, terrain and water
-  const sky = buildSky(scene, renderer);
-  const terrain = buildTerrain(scene);
-  const water = buildWater(scene);
+export function buildWorld(scene, renderer, { quality = 'high' } = {}) {
+  // Pass 1 + 4: procedural PBR texture sets and a PMREM environment map for image-based reflections.
+  const lib = getSurfaceLibrary(renderer);
+  const envMap = buildEnvironmentMap(renderer);
+  scene.environment = envMap;
+  scene.environmentIntensity = 0.9;
 
-  // Materials shared by the merged static meshes
-  const mats = {
-    stdMat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.0 }),
-    goldMat: new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.32, metalness: 0.55,
-      emissive: new THREE.Color(0x4a3000), emissiveIntensity: 0.32,
-    }),
-    neonMat: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
-    mudMat: new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.3, metalness: 0.0,
-      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-    }),
-  };
+  // Pass 2: golden-hour sky, low sun, soft shadows, fill light, terrain and water
+  const sky = buildSky(scene, renderer);
+  const terrain = buildTerrain(scene, lib);
+  const water = buildWater(scene, { lib, envMap, quality });
+
+  // Materials shared by the merged static meshes (detail albedo + normal + roughness/AO maps)
+  const stdMat = dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.04, envMapIntensity: 0.8 }), lib.detail, { normalScale: 0.9, aoIntensity: 0.9 });
+  const goldMat = new THREE.MeshPhysicalMaterial({
+    vertexColors: true, roughness: 0.3, metalness: 0.95, clearcoat: 0.3, clearcoatRoughness: 0.14, envMapIntensity: 1.1,
+    emissive: new THREE.Color(0x4a2c00), emissiveIntensity: 0.12,
+  });
+  dress(goldMat, lib.detail, { detail: false, normalScale: 0.45, aoIntensity: 0.7, roughness: 0.26 });
+  // HDR multiplier so neon, embers and lamps exceed 1.0 and feed the selective bloom pass.
+  const neonMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+  neonMat.color.setRGB(1.9, 1.9, 1.9);
+  const mudMat = new THREE.MeshPhysicalMaterial({
+    vertexColors: true, roughness: 0.16, metalness: 0.0, clearcoat: 0.85, clearcoatRoughness: 0.08, envMapIntensity: 1.15,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  });
+  const mats = { stdMat, goldMat, neonMat, mudMat };
 
   // One builder per material; every helper contributes its primitives here.
   const B = { std: new GeoBuilder(), gold: new GeoBuilder(), neon: new GeoBuilder(), mud: new GeoBuilder() };
 
   // Road, curbs, start grid, gate, bridge, signs, pads and mud
-  buildRoad(scene, B, mats);
-  const gate = buildGate(scene, mats);
-  buildBridge(scene, B, mats);
+  buildRoad(scene, B, mats, lib);
+  const gate = buildGate(scene, mats, lib);
+  buildBridge(scene, B, mats, lib);
   buildSigns(scene, B, mats);
   const pads = buildPads(scene);
   buildMuds(B);
@@ -64,8 +74,11 @@ export function buildWorld(scene, renderer) {
   mudMesh.name = 'static-mud';
   scene.add(stdMesh, goldMesh, neonMesh, mudMesh);
 
+  // Pass 4 (atmosphere): layer height-based mist over distance fog on every lit material.
+  installHeightMist(scene, quality === 'low' ? { strength: 0.36 } : undefined);
+
   function update(dt, time, race) {
-    sky.update(dt);
+    sky.update(dt, time);
     water.update(time);
     pads.update(time);
     waterfall.update(dt, time);
@@ -85,7 +98,7 @@ export function buildWorld(scene, renderer) {
   }
 
   return {
-    sky, terrain, water, gate, pads, idols, waterfall, camp, vegetation, mats, update,
+    sky, terrain, water, gate, pads, idols, waterfall, camp, vegetation, mats, lib, envMap, quality, update,
     meshes: { stdMesh, goldMesh, neonMesh, mudMesh },
     stats: {
       trees: vegetation.treeCount, bushes: vegetation.bushCount, rocks: vegetation.rockCount, palms: vegetation.palmCount,

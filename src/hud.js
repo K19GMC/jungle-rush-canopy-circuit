@@ -48,7 +48,8 @@ export class HUD {
     this.speedCard = this.speedValue.closest('.speed-card');
     this.nitroStatus = $('nitroStatus');
     this.nitroFill = $('nitroFill');
-    this.driftPill = $('driftPill');
+    this.nitroBottle = $('nitroBottle');
+    this.ebrakePill = $('ebrakePill');
     this.camLabel = $('camLabel');
     this.muteLabel = $('muteLabel');
     this.minimap = $('minimap');
@@ -298,37 +299,48 @@ export class HUD {
     const kmh = Math.round(h.speed * CFG.speedDisplay);
     if (kmh !== this._lastSpeed) { this._lastSpeed = kmh; this.speedValue.textContent = String(kmh); }
 
-    // Nitro bar + status line
+    // Nitro bottle + bar + status line
     const pct = Math.round(clamp(h.boostMeter, 0, 100));
-    if (pct !== this._lastPct) { this._lastPct = pct; this.nitroFill.style.width = pct + '%'; }
+    if (pct !== this._lastPct) {
+      this._lastPct = pct;
+      this.nitroFill.style.width = pct + '%';
+      this.touchEl.style.setProperty('--nitro', pct + '%');
+    }
     const finished = state === 'finished' || h.finished;
     const boosting = !finished && h.boostTimer > 0.25;
     const ready = !finished && !boosting && h.boostMeter >= CFG.boostCost;
+    const charged = pct >= CFG.boostCost;
     const slowed = !finished && h.slowTimer > 0;
     let status;
     if (finished) status = h.dnf ? 'TIME UP' : 'FINISHED';
     else if (boosting) status = 'BOOSTING!';
-    else if (ready) status = this.touch ? 'READY · TAP NITRO' : 'READY · SHIFT';
+    else if (ready) status = this.touch ? 'READY · TAP BOTTLE' : 'READY · SHIFT';
     else status = pct + '%';
     if (this.nitroStatus.textContent !== status) this.nitroStatus.textContent = status;
     this.speedCard.classList.toggle('ready', ready);
     this.speedCard.classList.toggle('boosting', boosting);
+    this.speedCard.classList.toggle('charged', charged);
     this.speedCard.classList.toggle('slowed', slowed && !boosting);
+    const tn = this.touchEl.querySelector('.tnitro');
+    if (tn) { tn.classList.toggle('ready', ready); tn.classList.toggle('boosting', boosting); }
 
-    // Drift pill
-    let driftText, charging = false, driftReady = false;
-    if (finished) driftText = h.dnf ? 'TIME UP' : 'RACE OVER';
-    else if (h.driftActive) {
-      driftReady = h.driftCharge >= CFG.driftThreshold;
-      charging = !driftReady;
-      const cp = Math.min(100, Math.round((h.driftCharge / CFG.driftThreshold) * 100));
-      driftText = driftReady ? 'RELEASE FOR BOOST!' : `DRIFT ${cp}% · KEEP HOLDING`;
+    // Emergency-brake pill
+    let ebrakeText, charging = false, launchReady = false;
+    if (finished) ebrakeText = h.dnf ? 'TIME UP' : 'RACE OVER';
+    else if (h.ebrakeActive) {
+      launchReady = h.ebrakeCharge >= CFG.ebrakeThreshold;
+      charging = !launchReady;
+      const cp = Math.min(100, Math.round((h.ebrakeCharge / CFG.ebrakeThreshold) * 100));
+      // Touch cards are narrower, so the pill copy is shortened to fit without ellipsis.
+      ebrakeText = launchReady
+        ? (this.touch ? 'LAUNCH READY!' : 'RELEASE FOR LAUNCH!')
+        : (this.touch ? `HOLDING · ${cp}%` : `E-BRAKE ${cp}% · KEEP HOLDING`);
     } else {
-      driftText = this.touch ? 'HOLD DRIFT + STEER' : 'SPACE · HOLD TO DRIFT';
+      ebrakeText = this.touch ? 'HOLD E-BRAKE' : 'SPACE · E-BRAKE';
     }
-    if (this.driftPill.textContent !== driftText) this.driftPill.textContent = driftText;
-    this.driftPill.classList.toggle('charging', charging);
-    this.driftPill.classList.toggle('ready', driftReady);
+    if (this.ebrakePill.textContent !== ebrakeText) this.ebrakePill.textContent = ebrakeText;
+    this.ebrakePill.classList.toggle('charging', charging);
+    this.ebrakePill.classList.toggle('ready', launchReady);
 
     this._updateBoard(race);
     this._drawMinimap(race);
@@ -399,11 +411,11 @@ export class HUD {
       return 'Top of the jungle! Nobody else made it home before you.';
     }
     const winner = order[0];
-    if (place === 2) return `So close! ${winner ? winner.name : 'The leader'} held you off at the line — one more boost next time.`;
+    if (place === 2) return `So close! ${winner ? winner.name : 'The leader'} held you off at the line — one more e-brake launch next time.`;
     if (place === 3) return `Podium finish! ${winner ? winner.name : 'The leader'} took the win, and the temple spirits approve of your bronze.`;
     const ahead = order[place - 2];
-    if (place === 8) return 'Rough ride — dodge the mud, chain drift boosts and tap nitro when the bar is ready.';
-    return `${ahead ? ahead.name : 'The pack'} stayed ahead this time — grab more idols and tap nitro to climb the order.`;
+    if (place === 8) return 'Rough ride — dodge the mud, flick the e-brake for launch boosts and pop the nitro bottle when it is ready.';
+    return `${ahead ? ahead.name : 'The pack'} stayed ahead this time — grab more idols and pop the nitro bottle to climb the order.`;
   }
 
   showResults(race) {

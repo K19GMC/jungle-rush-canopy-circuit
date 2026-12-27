@@ -25,6 +25,55 @@ export const G_CYL_Z = ni(new THREE.CylinderGeometry(0.5, 0.5, 1, 12).rotateX(Ma
 export const G_CONE = ni(new THREE.ConeGeometry(0.5, 1, 10));
 export const G_CIRCLE = ni(new THREE.CircleGeometry(1, 24));
 
+// Smooth, beveled box with analytic normals: a subdivided cube whose vertices are pushed out of
+// an inner box by radius `r`. Used for the hero karts' high-poly bodywork (proper highlight roll-off).
+export function roundedBoxGeometry(w, h, d, r = 0.1, seg = 4) {
+  const hx = w / 2, hy = h / 2, hz = d / 2;
+  const rr = Math.max(0.0001, Math.min(r, hx, hy, hz));
+  const ix = hx - rr, iy = hy - rr, iz = hz - rr;
+  const pos = [], nor = [], uv = [], idx = [];
+  const faces = [
+    { n: [1, 0, 0], u: [0, 0, -1], v: [0, 1, 0], eu: hz, ev: hy, en: hx },
+    { n: [-1, 0, 0], u: [0, 0, 1], v: [0, 1, 0], eu: hz, ev: hy, en: hx },
+    { n: [0, 1, 0], u: [1, 0, 0], v: [0, 0, -1], eu: hx, ev: hz, en: hy },
+    { n: [0, -1, 0], u: [1, 0, 0], v: [0, 0, 1], eu: hx, ev: hz, en: hy },
+    { n: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0], eu: hx, ev: hy, en: hz },
+    { n: [0, 0, -1], u: [-1, 0, 0], v: [0, 1, 0], eu: hx, ev: hy, en: hz },
+  ];
+  for (const f of faces) {
+    const base = pos.length / 3;
+    for (let j = 0; j <= seg; j++) {
+      for (let i = 0; i <= seg; i++) {
+        const su = (i / seg * 2 - 1) * f.eu, sv = (j / seg * 2 - 1) * f.ev, sn = f.en;
+        let px = f.n[0] * sn + f.u[0] * su + f.v[0] * sv;
+        let py = f.n[1] * sn + f.u[1] * su + f.v[1] * sv;
+        let pz = f.n[2] * sn + f.u[2] * su + f.v[2] * sv;
+        const cx = clamp(px, -ix, ix), cy = clamp(py, -iy, iy), cz = clamp(pz, -iz, iz);
+        const qx = px - cx, qy = py - cy, qz = pz - cz;
+        const ql = Math.hypot(qx, qy, qz);
+        let nx, ny, nz;
+        if (ql > 1e-7) {
+          nx = qx / ql; ny = qy / ql; nz = qz / ql;
+          px = cx + nx * rr; py = cy + ny * rr; pz = cz + nz * rr;
+        } else { nx = f.n[0]; ny = f.n[1]; nz = f.n[2]; }
+        pos.push(px, py, pz); nor.push(nx, ny, nz); uv.push(i / seg, j / seg);
+      }
+    }
+    for (let j = 0; j < seg; j++) {
+      for (let i = 0; i < seg; i++) {
+        const a = base + j * (seg + 1) + i, b = a + 1, c = a + seg + 1, dd = c + 1;
+        idx.push(a, b, dd, a, dd, c);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
 // Accumulates transformed primitives into one BufferGeometry with per-vertex colour (one draw call).
 export class GeoBuilder {
   constructor() { this.pos = []; this.nor = []; this.col = []; this.uv = []; }

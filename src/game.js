@@ -42,9 +42,9 @@ function freshRacer(id, rng, human) {
     boostMeter: 0,
     boostTimer: 0,
     slowTimer: 0,
-    driftCharge: 0,
-    driftActive: false,
-    driftDir: 0,
+    ebrakeCharge: 0,
+    ebrakeActive: false,
+    ebrakeDir: 0,
     score: 0,
     padCooldown: 0,
     mudCooldown: 0,
@@ -63,7 +63,7 @@ export class Race {
   constructor(seed = 1) {
     this.seed = seed >>> 0 || 1;
     this.rng = mulberry32(this.seed);
-    this.input = { throttle: 0, steer: 0, drift: false, boost: false };
+    this.input = { throttle: 0, steer: 0, ebrake: false, boost: false };
     this.events = [];
     this.racers = [];
     this.idols = [];
@@ -82,7 +82,7 @@ export class Race {
     this.stateT = 0;
     this.input.throttle = 0;
     this.input.steer = 0;
-    this.input.drift = false;
+    this.input.ebrake = false;
     this.input.boost = false;
     this.racers = [];
     for (let id = 1; id <= MAX; id++) this.racers.push(freshRacer(id, this.rng, id === 1));
@@ -194,19 +194,19 @@ export class Race {
         // Coast through the finish line so the camera and pack keep rolling.
         r.boostTimer = Math.max(0, r.boostTimer - dt);
         r.slowTimer = 0;
-        r.driftActive = false;
-        r.driftCharge = 0;
+        r.ebrakeActive = false;
+        r.ebrakeCharge = 0;
         r.speed = r.speed + (36 - r.speed) * Math.min(1, dt * 1.6);
         r.lane = r.lane + (0 - r.lane) * Math.min(1, dt * 0.55);
         r.d = r.d + r.speed * dt;
         continue;
       }
 
-      let throttle = 1, steer = 0, driftHeld = false, boostHeld = false;
+      let throttle = 1, steer = 0, ebrakeHeld = false, boostHeld = false;
       if (r.isHuman) {
         throttle = clamp(+this.input.throttle || 0, -1, 1);
         steer = clamp(+this.input.steer || 0, -1, 1);
-        driftHeld = this.input.drift === true;
+        ebrakeHeld = this.input.ebrake === true;
         boostHeld = this.input.boost === true;
       }
       r.steerShown = steer;
@@ -227,24 +227,25 @@ export class Race {
         r.boostHeld = boostHeld;
       }
 
-      // Drift: hold while steering fast; release after charging for a mini-turbo.
-      const steering = Math.abs(steer) > 0.25 && r.speed > 28;
-      const drifting = driftHeld && steering;
-      if (drifting) {
-        if (!r.driftActive) r.driftDir = steer >= 0 ? 1 : -1;
-        r.driftActive = true;
-        r.driftCharge = Math.min(2.0, r.driftCharge + dt);
-        r.boostMeter = Math.min(100, r.boostMeter + 8 * dt);
-      } else if (r.driftActive) {
-        if (r.driftCharge >= CFG.driftThreshold) {
-          r.boostTimer = Math.max(r.boostTimer, CFG.driftBoostDuration);
+      // Emergency brake: locks the rear wheels at speed. The kart scrubs speed quickly but bites
+      // harder into the steering; hold a slide for 0.35 s and the release fires a slingshot launch.
+      const ebrakeOn = ebrakeHeld && r.speed > CFG.ebrakeMinSpeed && r.speed > 0.5;
+      if (ebrakeOn) {
+        if (!r.ebrakeActive) r.ebrakeDir = steer < -0.2 ? -1 : 1;
+        if (Math.abs(steer) > 0.2) r.ebrakeDir = steer >= 0 ? 1 : -1;
+        r.ebrakeActive = true;
+        r.ebrakeCharge = Math.min(CFG.ebrakeMaxCharge, r.ebrakeCharge + dt);
+        r.boostMeter = Math.min(100, r.boostMeter + CFG.ebrakeMeterRate * dt);
+      } else if (r.ebrakeActive) {
+        if (r.ebrakeCharge >= CFG.ebrakeThreshold && r.speed >= CFG.ebrakeLaunchMinSpeed) {
+          r.boostTimer = Math.max(r.boostTimer, CFG.ebrakeBoostDuration);
           if (r.isHuman) {
-            r.lastBoostSource = 'drift';
-            this.events.push({ type: 'boost', racerId: r.id, source: 'drift' });
+            r.lastBoostSource = 'ebrake';
+            this.events.push({ type: 'boost', racerId: r.id, source: 'ebrake' });
           }
         }
-        r.driftActive = false;
-        r.driftCharge = 0;
+        r.ebrakeActive = false;
+        r.ebrakeCharge = 0;
       }
 
       // Target speed.
@@ -262,7 +263,7 @@ export class Race {
         }
       }
       if (r.boostTimer > 0) maxSpeed *= CFG.boostMultiplier;
-      else if (r.driftActive) maxSpeed *= 0.97;
+      else if (r.ebrakeActive) maxSpeed *= CFG.ebrakeMaxSpeedScale;
       if (r.slowTimer > 0) maxSpeed *= 0.58;
 
       if (throttle > 0.05) {
@@ -273,11 +274,13 @@ export class Race {
       } else {
         r.speed = Math.max(0, r.speed - CFG.coastDecel * dt);
       }
+      // Locked rear wheels scrub speed on top of whatever the pedals are doing.
+      if (r.ebrakeActive) r.speed = Math.max(0, r.speed - CFG.ebrakeDecel * dt);
 
       // Lateral steering.
       if (r.isHuman) {
         let grip = 0.58 + 0.42 * clamp(r.speed / CFG.playerMaxSpeed, 0, 1);
-        if (r.driftActive) grip *= 1.38;
+        if (r.ebrakeActive) grip *= CFG.ebrakeSteer;
         r.lane = clamp(r.lane + steer * CFG.laneSpeed * grip * dt, -CFG.driveHalf, CFG.driveHalf);
       } else {
         const s = wrapS(r.d);
@@ -343,8 +346,8 @@ export class Race {
           r.finished = true;
           r.finishTime = Math.max(0, now - r.startTime);
           r.finishOrder = ++this.finishCounter;
-          r.driftActive = false;
-          r.driftCharge = 0;
+          r.ebrakeActive = false;
+          r.ebrakeCharge = 0;
           this.events.push({ type: 'finish', racerId: r.id, place: r.finishOrder });
         }
       }
@@ -384,8 +387,8 @@ export class Race {
     for (const r of this.racers) {
       r.boostTimer = Math.max(0, r.boostTimer - dt);
       r.slowTimer = 0;
-      r.driftActive = false;
-      r.driftCharge = 0;
+      r.ebrakeActive = false;
+      r.ebrakeCharge = 0;
       r.speed = r.speed + (28 - r.speed) * Math.min(1, dt * 1.4);
       r.d = r.d + r.speed * dt;
       r.lane = r.lane + (0 - r.lane) * Math.min(1, dt * 0.5);

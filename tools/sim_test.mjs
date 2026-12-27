@@ -39,7 +39,7 @@ function run(label, seed, policy) {
     const inp = policy(race) || {};
     race.input.throttle = inp.throttle || 0;
     race.input.steer = inp.steer || 0;
-    race.input.drift = !!inp.drift;
+    race.input.ebrake = !!inp.ebrake;
     race.input.boost = !!inp.boost;
     race.step(dt);
     for (const e of race.events) { events.push(e); if (e.type === 'go') goAt = guard; }
@@ -51,7 +51,7 @@ function run(label, seed, policy) {
 
 // policy helpers
 function autopilot(opts = {}) {
-  let driftHold = false, boostPulse = 0, prevBoost = false;
+  let ebrakeHold = false, boostPulse = 0, prevBoost = false;
   return (race) => {
     if (race.state !== 'racing') return {};
     const h = race.human();
@@ -84,14 +84,14 @@ function autopilot(opts = {}) {
     if (opts.nitro && boostPulse <= 0 && !prevBoost && h.boostMeter >= CFG.boostCost && h.boostTimer <= 0.22 && h.speed > 40) boostPulse = 2;
     prevBoost = boost;
     if (boostPulse > 0) { boost = true; boostPulse--; if (boostPulse === 0) boost = false; }
-    // Drift: hold through firm steering, release when straight to pop the mini-turbo.
-    let drift = false;
-    if (opts.drift) {
-      if (!driftHold && Math.abs(steer) > 0.55 && h.speed > 50) driftHold = true;
-      else if (driftHold && (Math.abs(steer) < 0.25 || h.driftCharge > 0.9)) driftHold = false;
-      drift = driftHold;
+    // Emergency brake: hold through firm steering until charged, then release for the slingshot.
+    let ebrake = false;
+    if (opts.ebrake) {
+      if (!ebrakeHold && Math.abs(steer) > 0.55 && h.speed > 55) ebrakeHold = true;
+      else if (ebrakeHold && (Math.abs(steer) < 0.3 || h.ebrakeCharge >= CFG.ebrakeThreshold + 0.12 || h.speed < CFG.ebrakeLaunchMinSpeed + 4)) ebrakeHold = false;
+      ebrake = ebrakeHold;
     }
-    return { throttle: 1, steer, drift, boost };
+    return { throttle: 1, steer, ebrake, boost };
   };
 }
 
@@ -115,7 +115,7 @@ for (const seed of [1, 7, 21, 42, 99]) {
     `time=${r.human.finishTime.toFixed(2)}s best=${r.human.bestLap?.toFixed(2)} idols=${r.human.score}`);
 }
 for (const seed of [1, 7, 21, 42, 99]) {
-  const r = run('skilled', seed, autopilot({ nitro: true, drift: true }));
+  const r = run('skilled', seed, autopilot({ nitro: true, ebrake: true }));
   check(`skilled seed ${seed}: P${r.human.pos}`, r.human.finished && r.human.pos <= 2,
     `time=${r.human.finishTime.toFixed(2)}s best=${r.human.bestLap?.toFixed(2)} idols=${r.human.score}`);
 }

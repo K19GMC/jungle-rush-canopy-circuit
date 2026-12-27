@@ -11,7 +11,10 @@ export function buildVegetation(scene, B) {
 
   function clearOfLandmarks(x, z, r) {
     if (x < X0 + 5 || x > X1 - 5 || z < Z0 + 5 || z > Z1 - 5) return false;
-    if (nearestTrack(x, z, near).dist < 22.5) return false;
+    // Keep the canopy clear of the racing corridor and the bridge so the chase camera never clips a crown.
+    const nt = nearestTrack(x, z, near);
+    const onBridge = nt.s > 570 && nt.s < 710;
+    if (nt.dist < (onBridge ? 32.5 : 27.5)) return false;
     if (Math.hypot(x - 20, z + 68) < 31 + r * 0.4) return false;
     if (x > 4 && x < 96 && z > 144 && z < 186) return false;
     if (Math.abs(x + 104) < 27 && z < -148 && z > -196) return false;

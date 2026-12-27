@@ -4,6 +4,7 @@ import { PAL } from './config.js';
 import { TRACK as T, pose, wrapS } from './track.js';
 import { clamp, lerp, smoothstep, wbox, wball, wcylY, tbox, tball, trackM, flatM, worldM, scaleM, GeoBuilder, G_BOX, G_SPHERE } from './geo.js';
 import * as TX from './textures.js';
+import { dress } from './materials.js';
 
 const SP = T.spacing, N = T.count, L = T.length;
 export const B0 = Math.round(T.bridgeStart / SP);
@@ -47,7 +48,7 @@ function makeStartTexture() {
   return t;
 }
 
-export function buildRoad(scene, B, mats) {
+export function buildRoad(scene, B, mats, lib) {
   const stone = { light: new THREE.Color('#d7b47c'), dark: new THREE.Color('#c39a62') };
   const red = new THREE.Color('#e54b42'), cream = new THREE.Color('#f7f1df');
   const goldDeep = new THREE.Color('#e8a521');
@@ -56,15 +57,16 @@ export function buildRoad(scene, B, mats) {
   const chunkColor = (i) => ((Math.floor(i / 2) % 2) === 0 ? stone.light : stone.dark);
   const curbColor = (i) => ((Math.floor(i / 2) % 2) === 0 ? red : cream);
 
-  // Stone road deck
-  const roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.0 });
-  const road = new THREE.Mesh(ribbonGeometry(stoneRanges, -12.3, 12.3, 0, 0, chunkColor), roadMat);
+  // Stone road deck: world-scaled UVs so the paver / puddle / roughness maps line up along the lap.
+  const roadUv = (i, side) => [side === 0 ? 0 : 3.0, (i * SP) / 8.0];
+  const roadMat = dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.0, envMapIntensity: 1.15 }), lib.stone, { normalScale: 1.2, aoIntensity: 1.0 });
+  const road = new THREE.Mesh(ribbonGeometry(stoneRanges, -12.3, 12.3, 0, 0, chunkColor, roadUv), roadMat);
   road.receiveShadow = true; road.castShadow = false;
   scene.add(road);
 
   // Wooden bridge deck with plank texture
   const deckTex = TX.makeDeckTexture();
-  const deckMat = new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.82, metalness: 0.0, color: 0xffffff });
+  const deckMat = dress(new THREE.MeshStandardMaterial({ map: deckTex, roughness: 1.0, metalness: 0.0, color: 0xffffff, envMapIntensity: 0.6 }), lib.wood, { detail: false, normalScale: 1.15, aoIntensity: 1.0 });
   const bridgeDeck = new THREE.Mesh(
     ribbonGeometry(bridgeRanges, -12.3, 12.3, 0, 0, () => cream, (i, side) => [side === 0 ? 0 : 2.4, (i * SP) / 12]),
     deckMat
@@ -73,14 +75,15 @@ export function buildRoad(scene, B, mats) {
   scene.add(bridgeDeck);
 
   // Curbs: raised red / cream blocks on both sides
-  const curbMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.0, side: THREE.DoubleSide });
+  const curbMat = dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.0, side: THREE.DoubleSide, envMapIntensity: 0.7 }), lib.stone, { detail: false, normalScale: 0.85, aoIntensity: 0.8 });
+  const curbUv = (i, side) => [side * 0.4, (i * SP) / 4.0];
   const curbGeos = [
-    ribbonGeometry(stoneRanges, 11.775, 14.325, 0.43, 0.43, curbColor),
-    ribbonGeometry(stoneRanges, -14.325, -11.775, 0.43, 0.43, curbColor),
-    ribbonGeometry(stoneRanges, 11.775, 11.775, 0.0, 0.43, curbColor),
-    ribbonGeometry(stoneRanges, -11.775, -11.775, 0.43, 0.0, curbColor),
-    ribbonGeometry(stoneRanges, 14.325, 14.325, 0.43, -0.95, curbColor),
-    ribbonGeometry(stoneRanges, -14.325, -14.325, -0.95, 0.43, curbColor),
+    ribbonGeometry(stoneRanges, 11.775, 14.325, 0.43, 0.43, curbColor, curbUv),
+    ribbonGeometry(stoneRanges, -14.325, -11.775, 0.43, 0.43, curbColor, curbUv),
+    ribbonGeometry(stoneRanges, 11.775, 11.775, 0.0, 0.43, curbColor, curbUv),
+    ribbonGeometry(stoneRanges, -11.775, -11.775, 0.43, 0.0, curbColor, curbUv),
+    ribbonGeometry(stoneRanges, 14.325, 14.325, 0.43, -0.95, curbColor, curbUv),
+    ribbonGeometry(stoneRanges, -14.325, -14.325, -0.95, 0.43, curbColor, curbUv),
   ];
   for (const g of curbGeos) {
     const m = new THREE.Mesh(g, curbMat);
@@ -89,7 +92,7 @@ export function buildRoad(scene, B, mats) {
   }
 
   // Gold lane trim just inside the curbs
-  const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.45, emissive: 0x3a2600, emissiveIntensity: 0.25 });
+  const trimMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.24, metalness: 1.0, clearcoat: 0.4, clearcoatRoughness: 0.1, envMapIntensity: 1.5, emissive: 0x3a2600, emissiveIntensity: 0.22 });
   for (const [a, b] of [[11.18, 11.52], [-11.52, -11.18]]) {
     const m = new THREE.Mesh(ribbonGeometry(stoneRanges, a, b, 0.07, 0.07, () => goldDeep), trimMat);
     m.receiveShadow = true;
@@ -99,7 +102,7 @@ export function buildRoad(scene, B, mats) {
   // Start / finish checker strip at s = 0
   const startLine = new THREE.Mesh(
     new THREE.PlaneGeometry(23.0, 2.25),
-    new THREE.MeshStandardMaterial({ map: makeStartTexture(), roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+    dress(new THREE.MeshStandardMaterial({ map: makeStartTexture(), roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), lib.stone, { detail: false, normalScale: 0.8 })
   );
   {
     const m = scaleM(flatM(0, 0, 0.045), 1, 1, 1);
@@ -123,7 +126,7 @@ export function buildRoad(scene, B, mats) {
 }
 
 // ------------------------------------------------------------------ start / finish gate
-export function buildGate(scene, mats) {
+export function buildGate(scene, mats, lib) {
   const gm = trackM(0, 0, 0);
   const gate = new THREE.Group();
   gm.decompose(gate.position, gate.quaternion, gate.scale);
@@ -154,7 +157,7 @@ export function buildGate(scene, mats) {
 
   // Banner: "JUNGLE RUSH / CANOPY CIRCUIT" on both faces
   const bannerTex = TX.makeBannerTexture('JUNGLE RUSH', 'CANOPY CIRCUIT', { w: 1280, h: 166 });
-  const bannerMat = new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.82 });
+  const bannerMat = dress(new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.9, envMapIntensity: 0.5 }), lib.detail, { detail: false, normalScale: 0.7 });
   const bannerGeo = new THREE.PlaneGeometry(25.4, 3.3);
   const front = new THREE.Mesh(bannerGeo, bannerMat);
   front.position.set(0, 11.85, 0.21);
@@ -200,7 +203,7 @@ export function buildGate(scene, mats) {
 }
 
 // ------------------------------------------------------------------ canopy bridge
-export function buildBridge(scene, B, mats) {
+export function buildBridge(scene, B, mats, lib) {
   const postS = [];
   for (let s = T.bridgeStart + 2.2; s < T.bridgeEnd - 0.5; s += 4 * SP) postS.push(s);
   const WOOD_DARK = '#694327', WOOD = '#8f5e3a', ROPE = '#c89b5c', STONE_DARK = '#9e7948', GOLD = '#ffd23f', ORANGE = '#f28b30', DEEP = '#134437';
@@ -250,7 +253,7 @@ export function buildBridge(scene, B, mats) {
   const g = new THREE.Group();
   trackM(577.15, 0, 7.95).decompose(g.position, g.quaternion, g.scale);
   const tex = TX.makeSignTexture('CANOPY BRIDGE', { w: 1024, h: 96, size: 62 });
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82 });
+  const mat = dress(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, envMapIntensity: 0.5 }), lib.wood, { detail: false, normalScale: 0.8 });
   const geo = new THREE.PlaneGeometry(20.6, 1.9);
   const f = new THREE.Mesh(geo, mat); f.position.z = 0.19;
   const b = new THREE.Mesh(geo, mat); b.position.z = -0.19; b.rotation.y = Math.PI;
